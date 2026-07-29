@@ -1,6 +1,10 @@
 # 会话聊天缓存，不上传云端
 session/
-*.json
+
+# RAG 数据（向量库 + 上传文件备份 + 示例数据，自动生成）
+data/chroma_db/
+data/uploads/
+data/example.csv
 
 # Python 编译缓存文件
 __pycache__/

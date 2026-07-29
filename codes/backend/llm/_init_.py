@@ -2,10 +2,10 @@
 
 import sys
 import os
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from openai import OpenAI
-from config import DEEPSEEK_API_KEY, BASE_URL, MODEL_NAME
+from config import DEEPSEEK_API_KEY, BASE_URL, MODEL_NAME, SYSTEM_PROMPT
 
 
 def get_client():

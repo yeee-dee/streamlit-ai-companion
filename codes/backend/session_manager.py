@@ -2,9 +2,8 @@
 
 import sys
 import os
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import os
 import json
 from config import SESSION_DIR, DEFAULT_SESSION_NAME
 
@@ -205,3 +204,6 @@ def create_new_conversation(current_session: str, nick_name: str, character: str
     result["saved"] = True
     result["msg"] = "会话保存成功，开启全新对话"
     return result
+
+# def uploader_file(file):
+#

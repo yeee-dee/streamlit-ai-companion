@@ -2,29 +2,38 @@
 
 import sys
 import os
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+sys.path.insert(0, os.path.dirname
+                         (os.path.dirname
+                         (os.path.abspath(__file__))))
 
 
 import streamlit as st
 from config import MAX_NICK_CHARS, MAX_CHARACTER_CHARS, TOAST_DURATION
-from session_manager import (
+from backend.session_manager import (
     history_conversation,
     load_session,
     delete_session,
     create_new_conversation,
     auto_save_current_session,
 )
-from agent_tools import chat_completion, build_system_prompt
+from backend.llm._init_ import chat_completion, build_system_prompt
+from backend.RAG.rag import ingest_file, build_rag_context, get_kb_stats
+
+
 
 st.set_page_config(
-    page_title="AI智能伴侣",
+    page_title="高情商聊天助手",
     page_icon="😃",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
-st.title("AI智能伴侣")
+st.title("高情商聊天助手")
 st.logo("😃")
+
+if "kb_last_uploaded" not in st.session_state:
+    st.session_state.kb_last_uploaded = None
 
 # ========== 会话状态初始化 ==========
 if "message_history" not in st.session_state:
@@ -110,6 +119,17 @@ def on_create_new_conversation():
     else:
         st.toast(result["msg"], icon="❌", duration=TOAST_DURATION)
 
+def on_upload_knowledge_base(uploaded_file):
+    """知识库上传回调"""
+    if uploaded_file is None:
+        return
+    content = uploaded_file.read().decode("utf-8")
+    result = ingest_file(uploaded_file.name, content)
+    if result["ok"]:
+        st.toast(result["msg"], icon="📚", duration=TOAST_DURATION)
+    else:
+        st.toast(result["msg"], icon="❌", duration=TOAST_DURATION)
+
 
 # # ========== 顶部常驻状态栏 ==========
 # if st.session_state.current_session:
@@ -188,6 +208,27 @@ with st.sidebar:
         on_click=on_create_new_conversation
     )
 
+    st.divider()
+    st.subheader("知识库")
+    try:
+        kb = get_kb_stats()
+        st.caption(f"当前知识块：{kb['total_chunks']} 条")
+    except Exception:
+        st.caption("知识库未就绪")
+        
+    st.caption(f"当前知识块：{kb['total_chunks']} 条")
+    uploaded = st.file_uploader(
+        "上传参考资料",
+        type=["txt", "md", "csv"],
+        accept_multiple_files=False,
+        key="kb_uploader",
+    )
+    if uploaded:
+        file_key = f"{uploaded.name}_{uploaded.size}"
+        if st.session_state.get("kb_last_uploaded") != file_key:
+            on_upload_knowledge_base(uploaded)
+            st.session_state.kb_last_uploaded = file_key
+
 # ========== 渲染聊天历史记录 ==========
 for msg in st.session_state.message_history:
     with st.chat_message(msg["role"]):
@@ -208,6 +249,11 @@ if prompt:
             st.session_state.nick_name,
             st.session_state.character
         )
+        # RAG：检索增强
+        rag_context = build_rag_context(user_input)
+        if rag_context:
+            system_prompt += rag_context
+
         messages = [{"role": "system", "content": system_prompt}] + st.session_state.message_history
 
         try:

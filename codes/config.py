@@ -5,11 +5,11 @@ AI接口调用配置
 import os
 from dotenv import load_dotenv
 
-load_dotenv()
-
 # ========== 路径配置 ==========
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SESSION_DIR = os.path.join(PROJECT_ROOT, "./session")
+
+load_dotenv()
 
 # ========== API配置 ==========
 DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY")
@@ -35,3 +35,11 @@ SYSTEM_PROMPT = """你是用户的专属AI聊天伴侣。
 3. 如果用户情绪低落，先共情再回应
 4. 不要主动提及你是AI，保持角色沉浸感
 """
+
+# ========== RAG配置 ==========
+RAG_DATA_DIR = os.path.join(PROJECT_ROOT, "data", "chroma_db")
+RAG_UPLOAD_DIR = os.path.join(PROJECT_ROOT, "data", "uploads")
+RAG_CHUNK_SIZE = 500        # 每块最大字符数
+RAG_CHUNK_OVERLAP = 50      # 块间重叠字符数
+RAG_TOP_K = 3               # 召回条数
+RAG_ALLOWED_TYPES = ["txt", "md", "csv"]
