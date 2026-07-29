@@ -1,20 +1,32 @@
-# 会话缓存，所有聊天记录不上传
+# 会话聊天缓存，不上传云端
 session/
 *.json
 
-# Python缓存文件
+# Python 编译缓存文件
 __pycache__/
 *.pyc
 *.pyo
 *.pyd
 
-# 系统文件
+# Windows、Mac系统隐藏文件
 .DS_Store
 Thumbs.db
 
-# 环境变量、密钥（重要！避免API密钥泄露）
+# 私密环境配置（保护API密钥）
 .env
 .env.local
 
-# streamlit缓存
+# Streamlit运行缓存
 .streamlit/
+
+# IDE配置文件
+.idea/
+.vscode/
+
+# 日志文件
+*.log
+
+# 虚拟环境
+venv/
+.venv/
+env/
