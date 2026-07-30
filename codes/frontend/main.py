@@ -6,7 +6,7 @@ import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import streamlit as st
-from config import MAX_NICK_CHARS, MAX_CHARACTER_CHARS, TOAST_DURATION, TOOLS
+from config import MAX_NICK_CHARS, MAX_CHARACTER_CHARS, TOAST_DURATION
 from backend.session_manager import (
     history_conversation,
     load_session,
@@ -15,7 +15,7 @@ from backend.session_manager import (
     auto_save_current_session,
 )
 from backend.llm._init_ import chat_completion, build_system_prompt
-from backend.llm.agent_tools import chat_with_tools
+from backend.llm.agent_tools import chat_with_tools_stream
 from backend.RAG.rag import ingest_file, build_rag_context, get_kb_stats
 
 
@@ -44,6 +44,8 @@ if "current_session" not in st.session_state:
     st.session_state.current_session = None
 if "delete_panel_map" not in st.session_state:
     st.session_state.delete_panel_map = {}
+if "enable_tools" not in st.session_state:
+    st.session_state.enable_tools = True
 
 
 # ========== UI回调函数（状态更新全部集中在这里）==========
@@ -214,8 +216,7 @@ with st.sidebar:
         st.caption(f"当前知识块：{kb['total_chunks']} 条")
     except Exception:
         st.caption("知识库未就绪")
-        
-    st.caption(f"当前知识块：{kb['total_chunks']} 条")
+
     uploaded = st.file_uploader(
         "上传参考资料",
         type=["txt", "md", "csv"],
@@ -256,17 +257,19 @@ if prompt:
         messages = [{"role": "system", "content": system_prompt}] + st.session_state.message_history
 
         try:
-            use_tools = st.session_state.get('enable_tools',True)
-            if use_tools:
-                print("use_tools")
-                full_response = chat_with_tools(messages)
-                with st.chat_message("assistant"):
-                    st.markdown(full_response)
-            else:
-                response = chat_completion(messages)
-                with st.chat_message("assistant"):
-                    full_response = ""
-                    response_placeholder = st.empty()
+            use_tools = st.session_state.enable_tools
+            with st.chat_message("assistant"):
+                full_response = ""
+                response_placeholder = st.empty()
+
+                if use_tools:
+                    # 工具模式 + 流式输出
+                    for token in chat_with_tools_stream(messages):
+                        full_response += token
+                        response_placeholder.markdown(full_response)
+                else:
+                    # 普通流式模式
+                    response = chat_completion(messages)
                     for chunk in response:
                         if chunk.choices[0].delta.content is not None:
                             full_response += chunk.choices[0].delta.content

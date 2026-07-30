@@ -7,7 +7,7 @@ from dotenv import load_dotenv
 
 # ========== 路径配置 ==========
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SESSION_DIR = os.path.join(PROJECT_ROOT, "./session")
+SESSION_DIR = os.path.join(PROJECT_ROOT, "session")
 
 load_dotenv()
 

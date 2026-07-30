@@ -5,6 +5,7 @@ import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 import json
+import re
 import math
 import datetime
 import urllib.request
@@ -17,10 +18,13 @@ from config import MODEL_NAME, TOOLS
 # ========== 工具实现 ==========
 
 def _tool_get_current_time(timezone: str = "+8") -> str:
-    try:
-        offset_hours = int(timezone.replace("+", "").replace(" ", "") or "8")
-    except ValueError:
+    """获取当前时间，支持 +8 / -5 / UTC+8 / GMT+8 等格式"""
+    match = re.search(r'([+-]?\d+)', str(timezone).replace(" ", ""))
+    if match:
+        offset_hours = int(match.group(1))
+    else:
         offset_hours = 8
+    offset_hours = max(-12, min(14, offset_hours))
 
     tz = datetime.timezone(datetime.timedelta(hours=offset_hours))
     now = datetime.datetime.now(tz)
@@ -169,3 +173,43 @@ def chat_with_tools(messages: list, max_rounds: int = 5) -> str:
             return assistant_msg.content or ""
 
     return assistant_msg.content or "（工具调用轮次已达上限）"
+
+
+def chat_with_tools_stream(messages: list, max_rounds: int = 5):
+    """工具模式 + 最终回复流式输出"""
+    client = get_client()
+    messages = list(messages)
+    for _ in range(max_rounds):
+        response = client.chat.completions.create(
+            model=MODEL_NAME, messages=messages,
+            tools=TOOLS, tool_choice="auto", stream=False,
+        )
+        choice = response.choices[0]
+        assistant_msg = choice.message
+        if choice.finish_reason == "tool_calls" or assistant_msg.tool_calls:
+            messages.append(assistant_msg)
+            for tool_call in assistant_msg.tool_calls:
+                fn_name = tool_call.function.name
+                try:
+                    fn_args = json.loads(tool_call.function.arguments)
+                except json.JSONDecodeError:
+                    fn_args = {}
+                tool_result = dispatch_tool_call(fn_name, fn_args)
+                messages.append({
+                    "role": "tool", "tool_call_id": tool_call.id,
+                    "content": tool_result,
+                })
+        else:
+            stream_resp = client.chat.completions.create(
+                model=MODEL_NAME, messages=messages, stream=True,
+            )
+            for chunk in stream_resp:
+                if chunk.choices[0].delta.content is not None:
+                    yield chunk.choices[0].delta.content
+            return
+    stream_resp = client.chat.completions.create(
+        model=MODEL_NAME, messages=messages, stream=True,
+    )
+    for chunk in stream_resp:
+        if chunk.choices[0].delta.content is not None:
+            yield chunk.choices[0].delta.content
