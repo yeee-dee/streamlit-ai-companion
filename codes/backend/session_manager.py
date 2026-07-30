@@ -204,6 +204,3 @@ def create_new_conversation(current_session: str, nick_name: str, character: str
     result["saved"] = True
     result["msg"] = "会话保存成功，开启全新对话"
     return result
-
-# def uploader_file(file):
-#

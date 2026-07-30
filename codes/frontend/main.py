@@ -3,13 +3,10 @@
 import sys
 import os
 
-sys.path.insert(0, os.path.dirname
-                         (os.path.dirname
-                         (os.path.abspath(__file__))))
-
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import streamlit as st
-from config import MAX_NICK_CHARS, MAX_CHARACTER_CHARS, TOAST_DURATION
+from config import MAX_NICK_CHARS, MAX_CHARACTER_CHARS, TOAST_DURATION, TOOLS
 from backend.session_manager import (
     history_conversation,
     load_session,
@@ -18,6 +15,7 @@ from backend.session_manager import (
     auto_save_current_session,
 )
 from backend.llm._init_ import chat_completion, build_system_prompt
+from backend.llm.agent_tools import chat_with_tools
 from backend.RAG.rag import ingest_file, build_rag_context, get_kb_stats
 
 
@@ -140,15 +138,16 @@ def on_upload_knowledge_base(uploaded_file):
 # ========== 侧边栏控制面板 ==========
 with st.sidebar:
     st.title("控制面板")
-    st.text_input(
-        "昵称",
-        placeholder="请输入昵称",
+    st.text_area(
+        "AI扮演角色",
+        placeholder="请输入身份信息",
         key="nick_name",
-        max_chars=MAX_NICK_CHARS
+        max_chars=MAX_NICK_CHARS,
+        height=120
     )
     st.text_area(
-        "性格设定",
-        placeholder="请输入性格描述",
+        "对方身份",
+        placeholder="请输入对方身份",
         key="character",
         max_chars=MAX_CHARACTER_CHARS,
         height=120
@@ -257,14 +256,21 @@ if prompt:
         messages = [{"role": "system", "content": system_prompt}] + st.session_state.message_history
 
         try:
-            response = chat_completion(messages)
-            with st.chat_message("assistant"):
-                full_response = ""
-                response_placeholder = st.empty()
-                for chunk in response:
-                    if chunk.choices[0].delta.content is not None:
-                        full_response += chunk.choices[0].delta.content
-                        response_placeholder.markdown(full_response)
+            use_tools = st.session_state.get('enable_tools',True)
+            if use_tools:
+                print("use_tools")
+                full_response = chat_with_tools(messages)
+                with st.chat_message("assistant"):
+                    st.markdown(full_response)
+            else:
+                response = chat_completion(messages)
+                with st.chat_message("assistant"):
+                    full_response = ""
+                    response_placeholder = st.empty()
+                    for chunk in response:
+                        if chunk.choices[0].delta.content is not None:
+                            full_response += chunk.choices[0].delta.content
+                            response_placeholder.markdown(full_response)
 
             st.session_state.message_history.append({"role": "assistant", "content": full_response})
             # AI回复完成自动保存绑定会话
