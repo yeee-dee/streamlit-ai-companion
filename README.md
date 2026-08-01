@@ -71,6 +71,11 @@ AI_Chat_bot/
 │           ├── vector_db.py          # ChromaDB 增删查 + 跨文件去重
 │           ├── hybrid_retrieve.py    # 混合检索（Embedding 向量 + BM25 + RRF 融合，带来源）
 │           └── retrieve.py           # 相似度召回封装
+│   └── tests/                        # pytest 单元测试 + 检索评测脚本
+│       ├── test_hybrid_retrieve.py   # BM25 / 分词 / RRF 融合单测
+│       ├── test_embed.py             # 分块 / 文件内去重单测
+│       ├── test_agent_tools.py       # 计算器 / 时间 / 倒计时 / 调度单测
+│       └── benchmark_retrieval.py    # 向量 vs BM25 vs 混合检索效果对比
 ├── data/
 │   ├── chroma_db/                    # ChromaDB 向量数据库（自动生成）
 │   └── uploads/                      # 上传的原始文件备份
@@ -98,6 +103,114 @@ AI_Chat_bot/
         └── 普通模式 → 直接流式回复
 → AI 回复完成 → auto_save_current_session() 自动持久化
 ```
+
+## 系统架构
+
+```mermaid
+flowchart TD
+    U[用户] --> UI[Streamlit 前端<br/>frontend/main.py]
+    UI --> SESS[会话管理<br/>session_manager.py<br/>JSON 持久化]
+    UI --> LLM[LLM 客户端<br/>DeepSeek V4 Pro<br/>backend/llm/__init__.py]
+
+    subgraph Agent 工具调度[Function Calling Agent<br/>backend/llm/agent_tools.py]
+        T1[get_current_time]
+        T2[calculator]
+        T3[get_weather]
+        T4[countdown]
+        T5[search_knowledge_base]
+        T6[web_search<br/>DuckDuckGo]
+    end
+
+    LLM <--> AGT[工具调度器<br/>dispatch_tool_call]
+    AGT --> T1 & T2 & T3 & T4 & T5 & T6
+
+    subgraph RAG 知识库[RAG 混合检索知识库]
+        ING[上传入库<br/>rag.py: ingest_file]
+        EMB[智能分块 + 文件内去重<br/>embed.py]
+        VDB[(ChromaDB<br/>vector_db.py)]
+        RET[混合检索<br/>hybrid_retrieve.py]
+    end
+
+    T5 --> RET
+    ING --> EMB --> VDB
+    RET --> VDB
+
+    RET --> FUSE[RRF 融合排序<br/>向量 + BM25]
+    RET --> KB[知识片段 + 来源标注]
+    KB --> AGT
+```
+
+### 核心检索流程（设计取舍）
+
+```mermaid
+flowchart LR
+    Q[用户问题] --> VEC[向量语义检索<br/>Embedding, top_k*2]
+    Q --> BM[关键词检索<br/>jieba + BM25, top_k*2]
+    VEC --> RRF[RRF 融合<br/>score += w / (rank + 60)]
+    BM --> RRF
+    RRF --> TOP[取 top_k 并回查原文]
+    TOP --> SRC[带 source 结果]
+```
+
+**设计取舍（trade-off）说明**：
+
+- **为什么混合检索**：纯向量擅长"同义改写"但不懂专有名词精确命中；纯 BM25 擅长术语精确命中但不懂语义。两者取长补短，用 RRF 无参数融合，中文场景更稳。
+- **为什么手写 BM25**：`rank_bm25` 未进入依赖，用约 40 行实现 BM25L 平滑打分，零第三方依赖，面试可直接讲清原理。
+- **为什么 RRF 而不是加权求和**：向量分数与 BM25 分数量纲不同、不可直接相加；RRF 只用"名次"融合，天然规避量纲问题，且只有一个超参 K（=60）。
+- **性能 trade-off**：BM25 是全量遍历 O(n) 打分，语料越大越慢（见下方评测）；混合检索额外叠加向量查询，总耗时高于单路。这是"效果 vs 延迟"的权衡，可用分片/倒排索引优化。
+
+## 测试与检索评测
+
+### 单元测试（pytest）
+
+已覆盖核心逻辑，**不依赖外部 API / 网络，可离线运行**：
+
+```bash
+cd codes
+pip install pytest          # 若未安装
+python -m pytest tests -q   # 35 个用例
+```
+
+| 测试文件 | 覆盖内容 |
+|----------|----------|
+| `test_hybrid_retrieve.py` | 中文分词、停用词过滤、BM25 打分（tf/idf/无匹配）、RRF 融合（多表/权重/截断） |
+| `test_embed.py` | 文本分块（长/短/空/块长上限）、文件内精确去重 + Jaccard 近似去重 |
+| `test_agent_tools.py` | 计算器（含安全沙箱）、当前时间（时区）、倒计时、工具调度、联网结果清洗去重 |
+
+### 检索效果评测
+
+对比「纯向量 / 纯 BM25 / 混合（RRF）」三者的命中率与耗时，需本地知识库：
+
+```bash
+cd codes
+python tests/benchmark_retrieval.py   # 自动注入评测语料 → 评测 → 清理
+```
+
+> 脚本默认会清理评测语料，`--keep` 可保留。评测数据写入真实 ChromaDB，故首次运行需已安装依赖。
+
+**评测设计**：6 个来源文档（25 个文本块）、12 个用例，分三类：`语义改写`（query 与文档措辞不同，考验向量语义）、`术语精确`（query 含文档特有专有名词，考验 BM25 精确命中）、`泛化`（常规提问）。
+
+本机一组样例结果（12 个用例，top_k=3）：
+
+| 检索方式 | 命中率 hit@3 | 平均耗时 (ms) |
+|----------|:------------:|:-------------:|
+| 纯向量 | 83.3% | ~163 |
+| 纯 BM25 | 91.7% | ~81 |
+| 混合 (RRF) | 91.7% | ~213 |
+
+**按用例类型细分命中率：**
+
+| 用例类型 | 纯向量 | 纯 BM25 | 混合 (RRF) |
+|----------|:------:|:-------:|:----------:|
+| 语义改写 | 75% | 75% | 75% |
+| 术语精确 | 100% | 100% | 100% |
+| 泛化 | 75% | 100% | 100% |
+
+**关键观察（面试可直接讲）**：
+
+- **术语精确类**：三类方法都能全中——专有名词（GIL / CNN / 协同过滤 / 42.195）在 BM25 与向量下都足够强，混合无额外增益。
+- **混合的价值在"互补兜底"**：例如 `"想做饭不知道从哪下手"` 向量命中但 BM25 漏，`"红烧肉怎么做才好吃"` BM25 命中但向量漏——混合通过 RRF 融合两路，避免单路偏科。这正是混合理念的核心卖点。
+- **性能 trade-off**：混合检索因叠加向量 + BM25 两路查询，耗时为单路之和（~213ms vs 向量 ~163ms / BM25 ~81ms）。纯 BM25 最快，因它只做全量遍历打分；这是"效果稳健 vs 延迟"的权衡，语料更大时可用倒排索引 / 分片优化。
 
 ## 快速开始
 
@@ -170,7 +283,7 @@ docker compose restart     # 重启服务
 4. **删除会话**：点击「删除」按钮，在确认面板二次确认后删除
 5. **上传知识**：在知识库区选择 txt/md/csv 文件上传，之后 Agent 可检索这些资料并标注来源
 6. **工具模式**：勾选侧边栏「启用工具」开关，AI 可自主调用时间/计算器/天气/倒计时/知识库检索/联网搜索工具
-7. **联网搜索**：默认开启，可在「Agent 设置」中关闭
+7. **联网搜索**：默认开启，可选择关闭
 
 ## 技术栈
 

@@ -5,3 +5,6 @@ chromadb>=1.0
 jieba>=0.42
 langchain-text-splitters>=1.0
 ddgs>=9.0
+
+# 开发 / 测试
+pytest>=7.0
