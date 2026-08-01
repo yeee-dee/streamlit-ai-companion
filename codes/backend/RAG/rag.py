@@ -6,9 +6,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 
 from config import RAG_UPLOAD_DIR
 from backend.RAG.embed import split_text, dedup_chunks
-from backend.RAG.vector_db import add_texts, delete_by_source, count, find_similar
-
-from backend.RAG.retrieve import retrieve
+from backend.RAG.vector_db import add_texts, delete_by_source, count, find_similar, list_sources, clear_all
+from backend.RAG.hybrid_retrieve import hybrid_retrieve
 
 
 def ingest_file(file_name: str, file_content: str) -> dict:
@@ -61,7 +60,7 @@ def build_rag_context(user_query: str) -> str:
     检索增强：根据用户问题召回知识片段，拼为上下文字符串
     无召回内容时返回空字符串
     """
-    docs = retrieve(user_query)
+    docs = hybrid_retrieve(user_query)
     if not docs:
         return ""
     context = "\n\n".join(f"【参考{i+1}】{doc}" for i, doc in enumerate(docs))
@@ -71,3 +70,26 @@ def build_rag_context(user_query: str) -> str:
 def get_kb_stats() -> dict:
     """知识库统计"""
     return {"total_chunks": count()}
+
+
+def get_kb_documents() -> list[dict]:
+    """列出知识库中所有已上传文档及其块数"""
+    return list_sources()
+
+
+def delete_document(source: str) -> dict:
+    """删除指定文档，返回结果"""
+    try:
+        delete_by_source(source)
+        return {"ok": True, "msg": f"已删除文档「{source}」"}
+    except Exception as e:
+        return {"ok": False, "msg": f"删除失败：{e}"}
+
+
+def clear_knowledge_base() -> dict:
+    """清空整个知识库，返回结果"""
+    try:
+        n = clear_all()
+        return {"ok": True, "msg": f"已清空知识库，删除 {n} 个块"}
+    except Exception as e:
+        return {"ok": False, "msg": f"清空失败：{e}"}

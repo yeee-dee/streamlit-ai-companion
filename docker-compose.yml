@@ -1,0 +1,31 @@
+version: "3.8"
+
+services:
+  chatbot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ai-chat-bot
+    restart: unless-stopped
+    # 端口映射：宿主机 8501 -> 容器 8501
+    ports:
+      - "8501:8501"
+    # 读取项目根目录 .env（含 DEEPSEEK_API_KEY、ENABLE_WEB_SEARCH 等）
+    env_file:
+      - .env
+    environment:
+      # 容器内 Streamlit 必须监听所有网卡
+      STREAMLIT_SERVER_ADDRESS: "0.0.0.0"
+      STREAMLIT_SERVER_PORT: "8501"
+      STREAMLIT_SERVER_HEADLESS: "true"
+    # 持久化：知识库数据与会话文件保存在宿主机
+    volumes:
+      - ./data:/app/data
+      - ./session:/app/session
+    # 健康检查：等 Streamlit 端口就绪
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health', timeout=3)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s

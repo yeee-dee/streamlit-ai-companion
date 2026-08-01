@@ -1,0 +1,7 @@
+streamlit>=1.30
+openai>=1.0
+python-dotenv>=1.0
+chromadb>=1.0
+jieba>=0.42
+langchain-text-splitters>=1.0
+ddgs>=9.0

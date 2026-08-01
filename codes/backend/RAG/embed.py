@@ -6,10 +6,18 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 
 from config import RAG_CHUNK_SIZE, RAG_CHUNK_OVERLAP
 
+try:
+    from langchain_text_splitters import RecursiveCharacterTextSplitter
+    _HAS_LANGCHAIN_SPLITTER = True
+except ImportError:
+    _HAS_LANGCHAIN_SPLITTER = False
+
 
 def split_text(text: str, chunk_size: int = RAG_CHUNK_SIZE, overlap: int = RAG_CHUNK_OVERLAP) -> list[str]:
     """
-    将长文本按固定窗口 + 重叠切分为块列表
+    智能分块：LangChain 递归字符分割
+    优先在段落 -> 换行 -> 中文标点 -> 空格 的语义边界切分，最大限度保持语义完整。
+    若未安装 langchain-text-splitters，则退化为固定窗口 + 重叠切分。
     """
     text = text.strip()
     if not text:
@@ -17,12 +25,33 @@ def split_text(text: str, chunk_size: int = RAG_CHUNK_SIZE, overlap: int = RAG_C
     if len(text) <= chunk_size:
         return [text]
 
+    if _HAS_LANGCHAIN_SPLITTER:
+        splitter = RecursiveCharacterTextSplitter(
+            chunk_size=chunk_size,
+            chunk_overlap=overlap,
+            length_function=len,          # 按字符数计算，对中文准确
+            keep_separator=True,          # 保留分隔符（如句号），避免丢失标点
+            separators=[                  # 分隔符优先级：由粗到细
+                "\n\n",                   # 1. 段落
+                "\n",                     # 2. 换行
+                "。", "！", "？", "；",     # 3. 中文句末标点
+                "，", "、",                # 4. 中文句中标点
+                " ",                      # 5. 空格
+                "",                       # 6. 退化为字符级切分
+            ],
+        )
+        return splitter.split_text(text)
+
+    # 回退：固定窗口 + 重叠（保持原有行为）
     chunks = []
     start = 0
-    while start < len(text):
-        end = start + chunk_size
+    n = len(text)
+    while start < n:
+        end = min(start + chunk_size, n)
         chunks.append(text[start:end])
-        start = end - overlap  # 下一块向前重叠
+        if end == n:
+            break
+        start = end - overlap
     return chunks
 
 def dedup_chunks(chunks: list[str], similarity_threshold: float = 0.85) -> list[str]:
