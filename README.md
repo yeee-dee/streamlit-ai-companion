@@ -4,15 +4,23 @@
 
 ## 功能特性
 
-### 核心聊天
+### 双前端定位
+
+| 前端 | 访问地址 | 定位 | 链路 |
+|------|----------|------|------|
+| Vue3 | `:8000` | **智能客服** — 自动识别意图，多 Agent 协同处理 | Orchestrator → 干活 Agent → Beautifier |
+| Streamlit | `:8501` | **高情商聊天助手** — 角色扮演，高情商人设回复 | 独立聊天链路 + Function Calling Agent |
+
+### Streamlit — 高情商聊天
 - **角色化聊天**：自定义 AI 昵称（扮演角色）与对方身份，AI 按设定语气与关系回复；未设置时默认扮演一位亲切的朋友，绝不暴露 AI/知识库身份
 - **流式输出**：SSE 流式传输，打字机效果实时渲染
 - **思考增强**：启用 DeepSeek `reasoning_effort="high"` + `thinking` 模式，生成更深度的回复
 - **高情商回答策略**：无论事实、资料还是闲聊，先以口语化的方式自然开场再给结论；带情绪的问题先共情安抚；检索不到资料时用自然的话如实告知，绝不编造、也绝不暴露「知识库/检索」等幕后机制
 - **口语化人设**：像朋友发微信一样说话，多用「诶、呢、哈、嘛」等口语词，句子简短自然，避免书面/汇报腔
+- **Function Calling Agent**：可开启工具模式，AI 自主调用时间/计算器/天气/倒计时/知识库检索/联网搜索工具
 
-### 多 Agent 协同（核心架构）
-不同于传统的单 Agent + 工具调用模式，本系统采用**多 Agent 分工协作**架构：
+### Vue3 — 多 Agent 协同（智能客服核心架构）
+不同于传统的单 Agent + 工具调用模式，Vue3 智能客服采用**多 Agent 分工协作**架构：
 
 ```
 用户消息 → Orchestrator 意图识别 → 按意图路由给干活 Agent（并行执行）
@@ -64,19 +72,40 @@
 - **流式/非流式**：统一支持两种调用方式
 - **Token 统计**：每次调用返回 usage 信息
 
-### 界面功能
-- **Vue3 前端**：现代化 Web 界面，响应式设计，支持暗色/亮色模式
-- **Streamlit 前端**：快速原型界面，适合调试和演示
-- **Swagger 文档**：自动生成 API 文档（`/docs`），可直接在线调试
+### 双前端
+
+项目提供两套独立前端，定位不同：
+
+#### Vue3 前端 — 智能客服（`http://localhost:8000`）
+- 现代化 Web 界面，响应式设计
+- 对接**多 Agent 协同链路**，自动识别意图并路由到对应 Agent
+- 支持会话搜索、重命名、模型切换
+- 快捷操作入口：查订单、查物流、催单、退货、优惠券、常见问题、投诉、转人工
+- SSE 流式聊天，支持中途停止
+
+#### Streamlit 前端 — 高情商聊天助手（`http://localhost:8501`）
+- 独立聊天链路，侧重**高情商人设**角色扮演
+- 自定义 AI 角色与对方身份，口语化自然回复
+- 工具模式（Function Calling Agent）：时间/计算器/天气/倒计时/知识库检索/联网搜索
+- 知识库管理：上传/检索/删除/清空文档
+- 流式输出，支持思考过程展示
+
+#### Swagger 文档
+- 自动生成 API 文档（`/docs`），可直接在线调试所有端点
 
 ## 项目结构
 
 ```
 AI_Chat_bot/
 ├── backend/                          # 后端核心模块
-│   ├── agent/                        # Agent 引擎（状态/记忆/工具循环）
+│   ├── agent/                        # Agent 引擎层
 │   │   ├── state.py                  # Agent 状态管理
-│   │   └── memory.py                 # 对话记忆管理
+│   │   ├── memory.py                 # 对话记忆管理（内存）
+│   │   ├── memory_db.py              # 对话记忆管理（DB 持久化）
+│   │   ├── engine.py                 # Agent 执行引擎
+│   │   ├── factory.py                # Agent 工厂
+│   │   ├── registry.py               # Agent 工具注册
+│   │   └── tool_spec.py              # 工具定义规范
 │   ├── agent_core/                   # 多 Agent 协同框架
 │   │   ├── base.py                   # Agent 抽象基类 + AgentRequest/AgentResult 协议
 │   │   ├── registry.py               # Agent 注册中心（按能力名路由）
@@ -89,10 +118,76 @@ AI_Chat_bot/
 │   │       ├── coupon_agent.py       # 优惠券 Agent
 │   │       ├── faq_agent.py          # FAQ Agent
 │   │       ├── complaint_agent.py    # 投诉建议 Agent
-│   │       └── bea
+│   │       └── beautifier.py         # 美化 Agent（高情商回复生成）
+│   ├── llm/                          # LLM 多模型网关
+│   │   ├── base.py                   # Provider 抽象基类
+│   │   ├── gateway.py                # 多模型网关（路由/切换）
+│   │   ├── agent_tools.py            # Agent 工具实现（计算器/时间/天气/倒计时/搜索）
+│   │   └── providers/                # 模型 Provider 实现
+│   │       ├── deepseek.py           # DeepSeek V4 Pro
+│   │       ├── openai.py             # OpenAI
+│   │       ├── openai_compat.py      # OpenAI 兼容接口
+│   │       └── dashscope.py          # 通义千问（阿里 DashScope）
+│   ├── RAG/                          # RAG 知识库
+│   │   ├── rag.py                    # RAG 流水线主入口（入库 + 检索增强）
+│   │   ├── embed.py                  # 智能分块 + 文件内去重
+│   │   ├── vector_db.py              # ChromaDB 增删查 + 跨文件去重
+│   │   ├── hybrid_retrieve.py        # 混合检索（Embedding + BM25 + RRF 融合）
+│   │   └── retrieve.py               # 相似度召回封装
+│   ├── db/                           # 数据库层
+│   │   ├── engine.py                 # SQLAlchemy 引擎配置
+│   │   ├── models.py                 # ORM 数据模型
+│   │   └── repo.py                   # Repository 数据访问层
+│   ├── session_manager.py            # 会话管理（JSON + DB 双写）
+│   └── observability.py              # 可观测性（structlog 日志）
+├── api/                              # FastAPI 接口层
+│   ├── app.py                        # 应用入口 + 静态前端挂载
+│   └── routes/                       # 路由模块
+│       ├── chat.py                   # /api/chat、/api/chat/stream
+│       ├── agents.py                 # /api/agents/*（7 个 Agent 端点）
+│       ├── sessions.py               # /api/sessions CRUD
+│       ├── health.py                 # /api/health
+│       └── auth.py                   # /api/auth
+├── frontend/                         # 前端
+│   ├── main.py                       # Streamlit 前端
+│   └── web/index.html                # Vue3 前端（SPA）
+├── tests/                            # 测试
+│   ├── test_agent_core.py            # Agent 协同框架测试
+│   ├── test_agent_state.py           # Agent 状态管理测试
+│   ├── test_agent_tools.py           # Agent 工具测试
+│   ├── test_hybrid_retrieve.py       # 混合检索测试
+│   ├── test_embed.py                 # 分块/去重测试
+│   ├── test_gateway.py               # LLM 网关测试
+│   ├── test_api_integration.py       # API 集成测试
+│   ├── test_auth.py                  # 认证测试
+│   ├── test_session_manager_db.py    # 会话 DB 测试
+│   ├── test_tool_registry.py         # 工具注册测试
+│   ├── benchmark_retrieval.py        # 检索效果评测
+│   └── conftest.py                   # pytest 公共配置
+├── alembic/                          # 数据库迁移
+│   ├── env.py
+│   └── versions/
+├── alembic.ini
+├── config.py                         # 全局配置
+├── data/                             # ChromaDB 向量库 + 上传文件
+├── session/                          # JSON 会话文件
+├── docker-compose.yml
+├── Dockerfile
+├── requirements.txt
+└── README.md
+```
 
-... [truncated 12143 bytes] ...
-ault_orchestrator() 是全局单例
+## 核心工作流
+
+```
+1. 意图识别
+   Orchestrator.classify_intent(user_message)
+   → 基于正则关键词匹配，返回 intent（order/after_sales/kb/human/coupon/faq/complaint）
+
+2. Agent 路由
+   Orchestrator._pick_agents(intent)
+   → 从 AgentRegistry 按 capability 匹配对应 Agent
+   → get_default_orchestrator() 是全局单例
 
 3. 并行执行干活 Agent
    _gather() 方法并行调用多个 Agent.run()
@@ -140,12 +235,12 @@ SSE 流式推送 / 一次性返回 → 用户看到高情商口语化回复
 
 ```mermaid
 flowchart TD
-    U[用户] --> VUE[Vue3 前端<br/>web/index.html]
-    U --> ST[Streamlit 前端<br/>frontend/main.py]
+    U[用户] --> VUE["Vue3 前端<br/>智能客服 :8000"]
+    U --> ST["Streamlit 前端<br/>高情商助手 :8501"]
     VUE --> API[FastAPI 后端<br/>api/app.py:8000]
     ST --> API
 
-    subgraph 多Agent协同[Orchestrator 编排器]
+    subgraph 多Agent协同[Orchestrator 编排器<br/>Vue3 智能客服链路]
         INTENT[意图识别<br/>classify_intent]
         ROUTE[Agent 路由<br/>_pick_agents]
         GATHER[并行执行<br/>_gather]
@@ -184,6 +279,8 @@ flowchart TD
     OA & ASA & KA & HA & CA & FA & CTA --> BEAUTY[Beautifier 美化Agent]
     BEAUTY --> DS
     BEAUTY --> API
+
+    ST -.->|独立聊天链路 + Function Calling| DS
 
     SESS[(会话存储<br/>JSON + DB 双写)]
     DB[(SQLAlchemy ORM<br/>SQLite/SQL Server)]
@@ -230,21 +327,25 @@ DATABASE_URL=sqlite:///./data/chat.db
 
 ### 4. 启动应用
 
-**方式一：Vue3 前端 + FastAPI 后端（推荐）**
+**方式一：Vue3 智能客服 + FastAPI 后端（推荐）**
 
 ```bash
 uvicorn api.app:app --host 0.0.0.0 --port 8000
 ```
 
-浏览器访问 `http://localhost:8000`或`http://127.0.0.1:8000`，Swagger 文档 `http://localhost:8000/docs`。
+浏览器访问：
+- 智能客服（Vue3）：`http://localhost:8000`
+- Swagger 文档：`http://localhost:8000/docs`
 
-**方式二：Streamlit 前端（调试/演示）**
+**方式二：Streamlit 高情商聊天助手（独立启动）**
 
 ```bash
 streamlit run frontend/main.py --server.port 8501
 ```
 
 浏览器访问 `http://localhost:8501`。
+
+> **说明**：两个前端定位不同——Vue3 走多 Agent 协同链路，适合业务客服场景；Streamlit 侧重角色扮演和高情商人设，适合日常聊天。两者共用同一后端（FastAPI），可同时运行。
 
 ### 5. Docker 部署（可选）
 
@@ -316,12 +417,67 @@ docker compose restart     # 重启服务
 
 ## 使用指南
 
-1. **设置角色**：在侧边栏填写 AI 扮演角色（如"一位温柔贴心的客服小姐姐"）和你的身份（如"客户"）
-2. **开始聊天**：在输入框键入消息，Enter 发送，系统自动识别意图并路由到对应 Agent
-3. **切换会话**：点击历史会话的「加载」按钮，自动保存当前对话后切换
-4. **删除会话**：点击「删除」按钮，确认后删除
-5. **上传知识**：在知识库区选择 txt/md/csv 文件上传，之后 Agent 可检索这些资料并标注来源
-6. **独立 Agent 调用**：可通过 API 端点直接调用单个 Agent（如 `/api/agents/order`），适合集成到其他系统
+### Vue3 智能客服（`:8000`）
+
+1. **开始聊天**：在输入框键入消息，Enter 发送，系统自动识别意图并路由到对应 Agent
+2. **快捷操作**：点击空状态下的快捷按钮，快速体验查订单/查物流/退货/优惠券/FAQ/投诉/转人工
+3. **会话管理**：侧边栏支持搜索、加载、重命名、删除会话
+4. **模型切换**：侧边栏下拉选择 DeepSeek 模型
+5. **流式控制**：回复中可点击「停止」按钮中断生成
+
+### Streamlit 高情商助手（`:8501`）
+
+1. **设置角色**：在侧边栏「角色设置」填写 AI 扮演角色和你的身份，未设置时默认为亲切的朋友
+2. **开始聊天**：在底部输入框键入消息，Enter 发送
+3. **工具模式**：侧边栏「模型与工具」中可开关 Agent 工具（时间/计算器/天气/知识库/联网搜索）
+4. **会话管理**：侧边栏支持搜索、加载、重命名、删除、新建会话
+5. **知识库**：侧边栏「知识库」中上传 txt/md/csv 文件，支持检索范围筛选、删除文档、清空知识库
+
+### API 调用
+
+可通过 API 端点直接调用单个 Agent（如 `/api/agents/order`），适合集成到其他系统。详见 [API 端点](#api-端点) 章节。
+
+## 检索评测
+
+对比「纯向量 / 纯 BM25 / 混合检索(RRF)」三者的命中率与耗时。
+
+### 评测设计
+
+- **6 个来源文档**（25 个文本块），覆盖 AI、数据科学、Python、烹饪、理财、运动领域
+- **12 个评测用例**，分三类：
+  - **语义改写**（4 例）：query 与文档措辞不同，考验向量语义能力
+  - **术语精确**（4 例）：query 含专有名词（GIL / CNN / 协同过滤 / 42.195），考验 BM25 精确命中
+  - **泛化**（4 例）：常规提问，各路应都能命中
+- top_k=3，按 hit@3 统计命中率
+
+### 运行评测
+
+```bash
+python tests/benchmark_retrieval.py        # 默认跑完自动清理评测语料
+python tests/benchmark_retrieval.py --keep # 保留评测语料供进一步查看
+```
+
+### 评测结果（本机样例）
+
+| 检索方式 | 命中率 hit@3 | 平均耗时 (ms) |
+|----------|:------------:|:-------------:|
+| 纯向量 | 83.3% | ~163 |
+| 纯 BM25 | 91.7% | ~81 |
+| 混合 (RRF) | 91.7% | ~213 |
+
+**按用例类型细分命中率：**
+
+| 用例类型 | 纯向量 | 纯 BM25 | 混合 (RRF) |
+|----------|:------:|:-------:|:----------:|
+| 语义改写 | 75% | 75% | 75% |
+| 术语精确 | 100% | 100% | 100% |
+| 泛化 | 75% | 100% | 100% |
+
+### 关键观察
+
+- **术语精确类**：三类方法都能全中——专有名词（GIL / CNN / 协同过滤 / 42.195）在 BM25 与向量下都足够强，混合无额外增益。
+- **混合的价值在"互补兜底"**：例如 `"想做饭不知道从哪下手"` 向量命中但 BM25 漏，`"红烧肉怎么做才好吃"` BM25 命中但向量漏——混合通过 RRF 融合两路，避免单路偏科。这正是混合理念的核心卖点。
+- **性能 trade-off**：混合检索因叠加向量 + BM25 两路查询，耗时为单路之和（~213ms vs 向量 ~163ms / BM25 ~81ms）。纯 BM25 最快，因它只做全量遍历打分；这是"效果稳健 vs 延迟"的权衡，语料更大时可用倒排索引 / 分片优化。
 
 ## 测试
 
