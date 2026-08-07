@@ -1,0 +1,157 @@
+"""多 Agent 编排器：意图路由 → 派活给干活 Agent → 收集结构化参数 → 当前项目美化。
+
+流程：
+    user_message → 意图识别 → 挑选干活 Agent → 各 Agent.run() 返回 AgentResult
+    → 汇总 data 列表 → Beautifier.beautify() 美化成自然回复
+"""
+
+import re
+
+from backend.agent_core.agents.beautifier import Beautifier
+from backend.agent_core.registry import AgentRegistry
+
+# 意图关键词规则（可按需扩展）
+_INTENT_RULES = [
+    ("order",       r"订单|物流|快递|发货|签收|单号|DD\d{6,}|催单|催发货|修改地址|取消订单"),
+    ("after_sales", r"售后|退款|退货|换货|维修|工单|TK\d{6,}"),
+    ("kb",          r"(?:查|找|搜|有没有|什么是|怎么).*(?:文档|资料|知识库|说明|手册)"),
+    ("human",       r"转人工|人工客服|人工坐席|找人工|我要找[人你]"),
+    ("coupon",      r"优惠券|折扣|促销|活动|满减|优惠"),
+    ("faq",         r"退换货政策|发货时间|支付方式|售后保障|会员权益|客服时间|怎么退|怎么换|多久发|怎么付|保修|质保"),
+    ("complaint",   r"投诉|建议|反馈|不满|差评"),
+]
+
+# 拒绝词：匹配到关键词但实际不触发干活 Agent
+_NEGATION_PATTERNS = [
+    r"没有(?:订单|单号|物流|工单)",
+    r"(?:订单|单号|工单)不?对",
+    r"查不?到",
+    r"不是(?:这个|那个|我的)?(?:订单|单号|工单)",
+    r"下(?:了|一)?单",
+]
+
+
+def _infer_order_action(user_message: str) -> str:
+    """根据用户消息推断 order Agent 的 action"""
+    import re
+    if re.search(r"物流|快递|到哪|轨迹", user_message):
+        return "logistics"
+    if re.search(r"催单|催发货|催一下|快点发", user_message):
+        return "urge"
+    if re.search(r"修改地址|改地址|换地址", user_message):
+        return "change_address"
+    if re.search(r"取消订单|不要了|退订", user_message):
+        return "cancel"
+    return "query"
+
+
+def classify_intent(user_message: str) -> str:
+    """基于关键词识别意图，返回意图名；无匹配或含拒绝词返回 'chitchat'"""
+    for intent, pattern in _INTENT_RULES:
+        if re.search(pattern, user_message):
+            # 含拒绝词 → 不作为干活意图，交给 beautifier 直接聊
+            for neg in _NEGATION_PATTERNS:
+                if re.search(neg, user_message):
+                    return "chitchat"
+            return intent
+    return "chitchat"
+
+
+class Orchestrator:
+    """统一入口：接管用户消息，跑多 Agent 链路，返回当前项目美化后的回复"""
+
+    def __init__(self, registry: AgentRegistry = None, beautifier: Beautifier = None):
+        self._registry = registry or AgentRegistry()
+        self._beautifier = beautifier or Beautifier()
+
+    # ---------- 派活 ----------
+    def _pick_agents(self, intent: str) -> list:
+        # 意图名即能力名，命中相应干活 Agent
+        return self._registry.by_capability(intent)
+
+    def _gather(self, user_message: str, agents: list,
+                session_id: str, extra: dict) -> list:
+        """执行干活 Agent，返回结构化 data 列表（供 beautifier）"""
+        datas = []
+        for agent in agents:
+            # 注入 action 参数（order Agent 支持多 action）
+            _extra = dict(extra or {})
+            if agent.name == "order":
+                _extra.setdefault("action", _infer_order_action(user_message))
+            elif agent.name == "coupon":
+                _extra.setdefault("action", "promo" if "活动" in user_message or "促销" in user_message else "list")
+            request = _mk_request(user_message, session_id, intent=agent.name, extra=_extra)
+            result = agent.run(request)
+            if result.data:
+                datas.append(result.data)
+            elif result.message:
+                # 干活 Agent 没 data 但有错误/提示说明，传给 beautifier 让用户知道
+                datas.append({
+                    "agent": result.agent,
+                    "status": result.status,
+                    "note": result.message,
+                })
+        return datas
+
+    # ---------- 意图 → 干活（handle/handle_stream 共用）----------
+    def _resolve_and_gather(self, user_message: str, session_id: str, extra: dict) -> list:
+        """意图识别 + 派活 + 收参数，返回 datas（供 beautifier）"""
+        intent = classify_intent(user_message)
+        agents = self._pick_agents(intent)
+        return self._gather(user_message, agents, session_id, extra or {})
+
+    # ---------- 对外 ----------
+    def handle(self, user_message: str, *, nick_name: str = "",
+               character: str = "", history: list = None,
+               session_id: str = "__temporary__", extra: dict = None) -> str:
+        """非流式：返回完整美化回复"""
+        datas = self._resolve_and_gather(user_message, session_id, extra)
+        return self._beautifier.beautify(
+            user_message, datas, nick_name=nick_name, character=character, history=history)
+
+    def handle_stream(self, user_message: str, *, nick_name: str = "",
+                      character: str = "", history: list = None,
+                      session_id: str = "__temporary__", extra: dict = None):
+        """流式：逐 token 产出美化回复"""
+        datas = self._resolve_and_gather(user_message, session_id, extra)
+        yield from self._beautifier.beautify_stream(
+            user_message, datas, nick_name=nick_name, character=character, history=history)
+
+
+def _mk_request(user_message: str, session_id: str, intent: str,
+                extra: dict) -> "AgentRequest":
+    from backend.agent_core.base import AgentRequest
+    return AgentRequest(
+        user_message=user_message, session_id=session_id,
+        intent=intent, extra=extra,
+    )
+
+
+# ---------- 默认装配 ----------
+_default_orchestrator: Orchestrator | None = None
+
+
+def get_default_orchestrator(registry: AgentRegistry = None,
+                             beautifier: Beautifier = None) -> Orchestrator:
+    """获取全局默认编排器（懒加载）。可注入自定义 registry/beautifier。"""
+    global _default_orchestrator
+    if registry is not None or beautifier is not None:
+        return Orchestrator(registry=registry, beautifier=beautifier)
+    if _default_orchestrator is None:
+        from backend.agent_core.agents.order_agent import OrderAgent
+        from backend.agent_core.agents.after_sales_agent import AfterSalesAgent
+        from backend.agent_core.agents.kb_agent import KBAgent
+        from backend.agent_core.agents.human_agent import HumanAgent
+        from backend.agent_core.agents.coupon_agent import CouponAgent
+        from backend.agent_core.agents.faq_agent import FAQAgent
+        from backend.agent_core.agents.complaint_agent import ComplaintAgent
+        reg = AgentRegistry()
+        reg.register(OrderAgent())
+        reg.register(AfterSalesAgent())
+        reg.register(KBAgent())
+        reg.register(HumanAgent())
+        reg.register(CouponAgent())
+        reg.register(FAQAgent())
+        reg.register(ComplaintAgent())
+        _default_orchestrator = Orchestrator(registry=reg)
+    return _default_orchestrator

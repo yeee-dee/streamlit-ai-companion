@@ -6,5 +6,26 @@ jieba>=0.42
 langchain-text-splitters>=1.0
 ddgs>=9.0
 
+# 后端 API
+fastapi>=0.100
+uvicorn>=0.23
+
+# 数据库
+sqlalchemy>=2.0
+pyodbc>=5.0
+
+# 日志
+structlog>=24.0
+
+# 安全 / 鉴权
+bcrypt>=4.0
+pyjwt>=2.8
+
+# 迁移
+alembic>=1.13
+
+# HTTP 客户端（前端调 API）
+requests>=2.31
+
 # 开发 / 测试
 pytest>=7.0

@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>智能客服</title>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f0f2f5; }
+        #app { max-width: 900px; margin: 0 auto; height: 100vh; display: flex; }
+        .sidebar { width: 260px; background: #fff; border-right: 1px solid #e8e8e8; display: flex; flex-direction: column; overflow: hidden; }
+        .sidebar h3 { padding: 16px 16px 8px; font-size: 15px; color: #333; }
+        .sidebar .search-box { padding: 0 16px 8px; }
+        .sidebar .search-box input { width: 100%; padding: 6px 10px; border: 1px solid #e8e8e8; border-radius: 6px; font-size: 13px; outline: none; }
+        .sidebar .search-box input:focus { border-color: #1677ff; }
+        .sidebar .session-list { flex: 1; overflow-y: auto; padding: 0 8px; }
+        .sidebar .session-item { padding: 8px 12px; border-radius: 8px; cursor: pointer; font-size: 14px; color: #333; margin-bottom: 2px; display: flex; justify-content: space-between; align-items: center; }
+        .sidebar .session-item:hover { background: #f5f5f5; }
+        .sidebar .session-item.active { background: #e6f4ff; color: #1677ff; }
+        .sidebar .session-item .actions { display: flex; gap: 4px; opacity: 0; transition: opacity .15s; }
+        .sidebar .session-item:hover .actions { opacity: 1; }
+        .sidebar .session-item .actions span { font-size: 12px; padding: 2px 4px; color: #999; cursor: pointer; }
+        .sidebar .session-item .actions span:hover { color: #1677ff; }
+        .sidebar .session-item .actions .del:hover { color: #ff4d4f; }
+        .sidebar .rename-input { padding: 0 16px 8px; }
+        .sidebar .rename-input input { width: 100%; padding: 6px 10px; border: 1px solid #1677ff; border-radius: 6px; font-size: 13px; outline: none; }
+        .sidebar .rename-input .btns { display: flex; gap: 6px; margin-top: 4px; }
+        .sidebar .rename-input .btns button { padding: 3px 12px; border: none; border-radius: 4px; font-size: 12px; cursor: pointer; }
+        .sidebar .rename-input .btns .ok { background: #1677ff; color: #fff; }
+        .sidebar .rename-input .btns .cancel { background: #f0f0f0; color: #333; }
+        .sidebar .settings { padding: 8px 16px; border-top: 1px solid #f0f0f0; }
+        .sidebar .settings label { font-size: 12px; color: #999; display: block; margin-bottom: 4px; }
+        .sidebar .settings select { width: 100%; padding: 6px 8px; border: 1px solid #d9d9d9; border-radius: 6px; font-size: 13px; outline: none; }
+        .sidebar .settings select:focus { border-color: #1677ff; }
+        .sidebar .new-btn { padding: 8px 16px; }
+        .sidebar .new-btn button { width: 100%; padding: 8px; background: #1677ff; color: #fff; border: none; border-radius: 8px; font-size: 14px; cursor: pointer; }
+        .sidebar .empty-sessions { padding: 24px 16px; color: #999; font-size: 13px; text-align: center; }
+        .main { flex: 1; display: flex; flex-direction: column; }
+        .header { background: #fff; padding: 14px 24px; border-bottom: 1px solid #e8e8e8; display: flex; align-items: center; justify-content: space-between; }
+        .header h1 { font-size: 17px; color: #333; }
+        .header .status { font-size: 13px; }
+        .messages { flex: 1; overflow-y: auto; padding: 16px 24px; }
+        .msg { margin-bottom: 16px; display: flex; }
+        .msg.user { justify-content: flex-end; }
+        .msg .bubble { max-width: 70%; padding: 10px 16px; border-radius: 12px; font-size: 15px; line-height: 1.6; word-break: break-word; }
+        .msg.user .bubble { background: #1677ff; color: #fff; }
+        .msg.assistant .bubble { background: #fff; color: #333; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+        .input-area { background: #fff; padding: 12px 24px; border-top: 1px solid #e8e8e8; display: flex; gap: 10px; position: relative; }
+        .input-area input { flex: 1; padding: 10px 14px; border: 1px solid #d9d9d9; border-radius: 8px; font-size: 15px; outline: none; }
+        .input-area input:focus { border-color: #1677ff; }
+        .input-area button { padding: 10px 24px; background: #1677ff; color: #fff; border: none; border-radius: 8px; font-size: 15px; cursor: pointer; }
+        .input-area button:disabled { background: #b3d4ff; cursor: not-allowed; }
+        .input-area .stop { background: #ff4d4f; }
+        .toast { position: fixed; top: 20px; left: 50%; transform: translateX(-50%); background: #333; color: #fff; padding: 10px 24px; border-radius: 8px; font-size: 14px; z-index: 2000; animation: fadeIn .2s; }
+        .toast.error { background: #ff4d4f; }
+        @keyframes fadeIn { from { opacity: 0; top: 10px; } to { opacity: 1; top: 20px; } }
+        .empty-state { text-align: center; color: #999; padding: 80px 20px; }
+        .empty-state h2 { font-size: 20px; margin-bottom: 12px; color: #666; }
+        .quick-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 16px; }
+        .quick-actions button { padding: 8px 16px; background: #fff; border: 1px solid #d9d9d9; border-radius: 20px; cursor: pointer; font-size: 13px; color: #666; }
+        .quick-actions button:hover { border-color: #1677ff; color: #1677ff; }
+        .thinking { color: #faad14; font-size: 13px; padding: 8px 16px; }
+        .modal-mask { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,.4); display: flex; align-items: center; justify-content: center; z-index: 1000; }
+        .modal-box { background: #fff; border-radius: 12px; padding: 24px 32px; min-width: 300px; text-align: center; box-shadow: 0 4px 12px rgba(0,0,0,.15); }
+        .modal-box p { font-size: 15px; color: #333; margin-bottom: 20px; }
+        .modal-box .btns { display: flex; gap: 12px; justify-content: center; }
+        .modal-box .btns button { padding: 8px 24px; border-radius: 6px; font-size: 14px; cursor: pointer; border: none; }
+        .modal-box .btns .ok { background: #ff4d4f; color: #fff; }
+        .modal-box .btns .cancel { background: #f0f0f0; color: #333; }
+    </style>
+</head>
+<body>
+<div id="app">
+    <div class="sidebar">
+        <h3>💬 会话</h3>
+        <!-- 搜索 -->
+        <div class="search-box">
+            <input v-model="search" placeholder="搜索会话..." @input="filterSessions" />
+        </div>
+        <!-- 重命名 -->
+        <div class="rename-input" v-if="renaming">
+            <input v-model="renameValue" @keyup.enter="saveRename" @keyup.escape="renaming=null" />
+            <div class="btns">
+                <button class="ok" @click="saveRename">保存</button>
+                <button class="cancel" @click="renaming=null">取消</button>
+            </div>
+        </div>
+        <!-- 会话列表 -->
+        <div class="session-list">
+            <div v-for="s in filteredSessions" :key="s" :class="'session-item' + (s===currentSession?' active':'')" @click="loadSession(s)">
+                <span>{{ s.replace('.json','') }}</span>
+                <span class="actions">
+                    <span @click.stop="startRename(s)">✏️</span>
+                    <span class="del" @click.stop="delSession(s)">✕</span>
+                </span>
+            </div>
+            <div v-if="filteredSessions.length===0 && sessions.length>0" class="empty-sessions">没有匹配的会话</div>
+            <div v-if="sessions.length===0" class="empty-sessions">暂无会话，开始聊天吧</div>
+        </div>
+        <!-- 模型选择 -->
+        <div class="settings">
+            <label>模型</label>
+            <select v-model="model" @change="saveSettings">
+                <option v-for="m in models" :key="m" :value="m">{{ m }}</option>
+            </select>
+        </div>
+        <div class="new-btn"><button @click="newSession">＋ 新建会话</button></div>
+    </div>
+    <div class="main">
+        <div class="header">
+            <h1>🤖 智能客服</h1>
+            <span class="status" :style="{color: isStreaming ? '#faad14' : '#52c41a'}">{{ isStreaming ? '回复中...' : '在线' }}</span>
+        </div>
+        <div class="messages" ref="msgBox">
+            <div v-if="messages.length===0" class="empty-state">
+                <h2>👋 你好，我是智能客服</h2>
+                <p>可以帮你查订单、处理售后、知识问答</p>
+                <div class="quick-actions">
+                    <button @click="quickAsk('查订单 DD20260801001')">📦 查订单</button>
+                    <button @click="quickAsk('查物流 DD20260801001')">🚚 查物流</button>
+                    <button @click="quickAsk('催单 DD20260801002')">⏩ 催单</button>
+                    <button @click="quickAsk('我要退货')">🔄 我要退货</button>
+                    <button @click="quickAsk('有什么优惠券')">🎫 优惠券</button>
+                    <button @click="quickAsk('怎么退货')">❓ 常见问题</button>
+                    <button @click="quickAsk('我要投诉')">📝 投诉建议</button>
+                    <button @click="quickAsk('转人工')">👤 转人工</button>
+                </div>
+            </div>
+            <div v-for="(msg,i) in messages" :key="i" :class="'msg '+msg.role">
+                <div class="bubble" v-html="renderMsg(msg.content)"></div>
+            </div>
+            <div v-if="isStreaming && !streamingContent" class="thinking">🤔 AI 正在思考...</div>
+        </div>
+        <div class="input-area">
+            <input v-model="input" @keyup.enter="send" placeholder="输入消息..." :disabled="isStreaming" />
+            <button v-if="!isStreaming" @click="send" :disabled="!input.trim()">发送</button>
+            <button v-else class="stop" @click="stopStream">⏹ 停止</button>
+        </div>
+    </div>
+
+    <!-- 自定义 Toast -->
+    <div v-if="toast.show" :class="'toast ' + (toast.type||'')" v-text="toast.text"></div>
+
+    <!-- 自定义确认弹窗 -->
+    <div v-if="modal.show" class="modal-mask" @click.self="modal.show=false">
+        <div class="modal-box">
+            <p>{{ modal.text }}</p>
+            <div class="btns">
+                <button class="cancel" @click="modal.show=false;modal.resolve(false)">取消</button>
+                <button class="ok" @click="modal.show=false;modal.resolve(true)">确认删除</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+const { createApp, ref, nextTick, onMounted, computed } = Vue;
+createApp({
+    setup() {
+        const messages = ref([]);
+        const input = ref('');
+        const isStreaming = ref(false);
+        const streamingContent = ref('');
+        const msgBox = ref(null);
+        const sessions = ref([]);
+        const currentSession = ref(null);
+        const model = ref(localStorage.getItem('cs_model') || 'deepseek:deepseek-v4-pro');
+        const models = ref(['deepseek:deepseek-v4-pro', 'deepseek:deepseek-chat']);
+        const modal = ref({ show: false, text: '', resolve: null });
+        const toast = ref({ show: false, text: '', type: '' });
+        const search = ref('');
+        const renaming = ref(null);
+        const renameValue = ref('');
+        let abortCtrl = null;
+        let toastTimer = null;
+
+        function showToast(text, type) {
+            clearTimeout(toastTimer);
+            toast.value = { show: true, text, type: type || '' };
+            toastTimer = setTimeout(() => { toast.value.show = false; }, 3000);
+        }
+
+        function showConfirm(text) {
+            return new Promise((resolve) => {
+                modal.value = { show: true, text, resolve };
+            });
+        }
+
+        function saveSettings() { localStorage.setItem('cs_model', model.value); }
+
+        function scrollBottom() { nextTick(() => { if (msgBox.value) msgBox.value.scrollTop = msgBox.value.scrollHeight; }); }
+        function renderMsg(text) { return text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\n/g,'<br>').replace(/```(\w*)\n?([\s\S]*?)```/g,'<pre><code>$2</code></pre>'); }
+
+        // 搜索过滤
+        const filteredSessions = computed(() => {
+            if (!search.value.trim()) return sessions.value;
+            const q = search.value.trim().toLowerCase();
+            return sessions.value.filter(s => s.toLowerCase().includes(q));
+        });
+
+        async function loadSessions() {
+            try { const r = await fetch('/api/sessions'); const d = await r.json(); sessions.value = d.sessions || []; } catch {}
+        }
+
+        async function loadSession(name) {
+            currentSession.value = name;
+            try { const r = await fetch('/api/sessions/' + encodeURIComponent(name)); const d = await r.json(); if (d.ok && d.data) messages.value = d.data.message_history || []; } catch {}
+        }
+
+        async function delSession(name) {
+            const ok = await showConfirm('确定要删除会话「' + name.replace('.json','') + '」吗？删除后不可恢复。');
+            if (!ok) return;
+            await fetch('/api/sessions/' + encodeURIComponent(name), { method:'DELETE' });
+            if (currentSession.value === name) { currentSession.value = null; messages.value = []; }
+            loadSessions();
+            showToast('已删除');
+        }
+
+        function startRename(name) {
+            renaming.value = name;
+            renameValue.value = name.replace('.json', '');
+        }
+
+        async function saveRename() {
+            const oldName = renaming.value;
+            const newVal = renameValue.value.trim();
+            if (!newVal || !oldName) { renaming.value = null; return; }
+            const newName = newVal.endsWith('.json') ? newVal : newVal + '.json';
+            if (oldName !== newName) {
+                await fetch('/api/sessions/' + encodeURIComponent(oldName) + '/rename', {
+                    method:'POST',
+                    headers:{'Content-Type':'application/json'},
+                    body:JSON.stringify({ new_name: newName }),
+                });
+                if (currentSession.value === oldName) currentSession.value = newName;
+                loadSessions();
+                showToast('已重命名');
+            }
+            renaming.value = null;
+        }
+
+        async function newSession() {
+            await autoSave();
+            currentSession.value = null;
+            messages.value = [];
+        }
+
+        async function send() {
+            const text = input.value.trim();
+            if (!text || isStreaming.value) return;
+            input.value = '';
+
+            // 上下文截断：只保留最近 8 轮（16 条）
+            const MAX_TURNS = 8;
+            if (messages.value.length > MAX_TURNS * 2) {
+                messages.value = messages.value.slice(-MAX_TURNS * 2);
+            }
+
+            messages.value.push({ role:'user', content:text });
+            scrollBottom();
+            isStreaming.value = true; streamingContent.value = '';
+            const idx = messages.value.length;
+            messages.value.push({ role:'assistant', content:'' });
+            abortCtrl = new AbortController();
+            try {
+                const resp = await fetch('/api/chat/stream', {
+                    method:'POST',
+                    headers:{'Content-Type':'application/json'},
+                    body:JSON.stringify({ message:text, nick_name:'智能客服', character:'客户' }),
+                    signal:abortCtrl.signal,
+                });
+                const reader = resp.body.getReader();
+                const dec = new TextDecoder();
+                let buf = '';
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    buf += dec.decode(value, {stream:true});
+                    const lines = buf.split('\n'); buf = lines.pop();
+                    for (const l of lines) {
+                        if (l.startsWith('data: ') && l!=='data: [DONE]') {
+                            try { const t = JSON.parse(l.slice(6)).token || ''; streamingContent.value += t; messages.value[idx].content = streamingContent.value; scrollBottom(); } catch {}
+                        }
+                    }
+                }
+            } catch(e) {
+                if (e.name!=='AbortError') {
+                    messages.value[idx].content = '请求失败：'+e.message;
+                    showToast('请求失败', 'error');
+                }
+            }
+            isStreaming.value = false; abortCtrl = null;
+            autoSave();
+        }
+
+        async function autoSave() {
+            if (messages.value.length === 0) return;
+            const name = currentSession.value || ('会话_' + new Date().toLocaleString('zh-CN').replace(/[\/: ]/g,'-') + '.json');
+            if (!currentSession.value) currentSession.value = name;
+            await fetch('/api/sessions/' + encodeURIComponent(name), {
+                method:'PUT',
+                headers:{'Content-Type':'application/json'},
+                body:JSON.stringify({ nick_name:'智能客服', character:'客户', message_history:messages.value }),
+            });
+            loadSessions();
+        }
+
+        function stopStream() { if (abortCtrl) abortCtrl.abort(); isStreaming.value = false; }
+        function quickAsk(msg) { input.value = msg; send(); }
+
+        onMounted(() => { loadSessions(); });
+        return { messages, input, isStreaming, streamingContent, msgBox, sessions, currentSession, model, models, modal, toast, search, renaming, renameValue, filteredSessions, saveSettings, loadSessions, loadSession, delSession, startRename, saveRename, newSession, send, stopStream, quickAsk, renderMsg, showToast };
+    }
+}).mount('#app');
+</script>
+</body>
+</html>
