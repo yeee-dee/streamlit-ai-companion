@@ -51,14 +51,14 @@ venv/
 .venv/
 env/
 
-# 文档与计划
-技术点解析.md
-BACKEND_PLAN.md
-多Agent改造计划.md
+# CodeBuddy 项目数据
+.codebuddy/
 
-# 旧目录残留
-codes/
+#技术点
+技术点解析.md
 
 # 前端 Web 构建产物
 frontend/web/node_modules/
 frontend/web/dist/
+
+

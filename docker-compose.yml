@@ -21,15 +21,13 @@ services:
       retries: 10
       start_period: 30s
 
-  # 应用服务（Streamlit + Agent + RAG）
+  # 应用服务（FastAPI + Streamlit，由 supervisord 管理）
   chatbot:
     build:
       context: .
       dockerfile: Dockerfile
     container_name: ai-chat-bot
     restart: unless-stopped
-    ports:
-      - "8501:8501"
     env_file:
       - .env
     environment:
@@ -39,8 +37,8 @@ services:
       # 生产连 SQL Server（容器内服务名 mssql）
       DB_URL: "mssql+pyodbc://sa:${MSSQL_SA_PASSWORD:-Your_Strong_Passw0rd}@mssql:1433/chatbot?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes"
     ports:
-      - "8501:8501"
-      - "8000:8000"  # FastAPI
+      - "8000:8000"  # FastAPI（Vue3 智能客服 + Swagger）
+      - "8501:8501"  # Streamlit（高情商助手）
     volumes:
       - ./data:/app/data
       - ./session:/app/session
@@ -48,11 +46,11 @@ services:
       mssql:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health', timeout=3)"]
+      test: ["CMD-SHELL", "curl -f http://localhost:8000/api/health && curl -f http://localhost:8501/_stcore/health"]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 40s
+      start_period: 45s
 
 volumes:
   mssql_data:

@@ -22,6 +22,11 @@ venv/
 .venv/
 env/
 
+# 测试（不打入生产镜像）
+tests/
+pytest.ini
+.codebuddy/
+
 # IDE 与系统
 .idea/
 .vscode/

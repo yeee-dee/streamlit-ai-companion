@@ -5,10 +5,17 @@
     → 汇总 data 列表 → Beautifier.beautify() 美化成自然回复
 """
 
+import concurrent.futures
+import logging
 import re
 
 from backend.agent_core.agents.beautifier import Beautifier
 from backend.agent_core.registry import AgentRegistry
+
+logger = logging.getLogger(__name__)
+
+# Agent 单次执行超时（秒），防止单个 Agent 卡死阻塞整个请求
+_AGENT_EXEC_TIMEOUT = 30
 
 # 意图关键词规则（可按需扩展）
 _INTENT_RULES = [
@@ -71,26 +78,62 @@ class Orchestrator:
 
     def _gather(self, user_message: str, agents: list,
                 session_id: str, extra: dict) -> list:
-        """执行干活 Agent，返回结构化 data 列表（供 beautifier）"""
+        """执行干活 Agent，返回结构化 data 列表（供 beautifier）。
+        
+        每个 Agent 在独立线程中执行，带超时和异常隔离：
+        - 超时或异常不影响其他 Agent 执行
+        - 失败的 Agent 以 error data 形式返回，让 Beautifier 告知用户
+        """
         datas = []
-        for agent in agents:
-            # 注入 action 参数（order Agent 支持多 action）
-            _extra = dict(extra or {})
-            if agent.name == "order":
-                _extra.setdefault("action", _infer_order_action(user_message))
-            elif agent.name == "coupon":
-                _extra.setdefault("action", "promo" if "活动" in user_message or "促销" in user_message else "list")
-            request = _mk_request(user_message, session_id, intent=agent.name, extra=_extra)
-            result = agent.run(request)
-            if result.data:
-                datas.append(result.data)
-            elif result.message:
-                # 干活 Agent 没 data 但有错误/提示说明，传给 beautifier 让用户知道
-                datas.append({
-                    "agent": result.agent,
-                    "status": result.status,
-                    "note": result.message,
-                })
+        results_map = {}
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(agents)) as executor:
+            futures = {}
+            for agent in agents:
+                _extra = dict(extra or {})
+                if agent.name == "order":
+                    _extra.setdefault("action", _infer_order_action(user_message))
+                elif agent.name == "coupon":
+                    _extra.setdefault(
+                        "action",
+                        "promo" if "活动" in user_message or "促销" in user_message else "list",
+                    )
+                request = _mk_request(user_message, session_id, intent=agent.name, extra=_extra)
+                futures[executor.submit(agent.run, request)] = agent
+
+            for future in concurrent.futures.as_completed(futures, timeout=_AGENT_EXEC_TIMEOUT * 2):
+                agent = futures[future]
+                try:
+                    result = future.result(timeout=_AGENT_EXEC_TIMEOUT)
+                    if result.data:
+                        datas.append(result.data)
+                    elif result.message:
+                        datas.append({
+                            "agent": result.agent,
+                            "status": result.status,
+                            "note": result.message,
+                        })
+                except concurrent.futures.TimeoutError:
+                    logger.warning(
+                        "agent_timeout", agent=agent.name,
+                        timeout=_AGENT_EXEC_TIMEOUT, user_message=user_message[:80],
+                    )
+                    datas.append({
+                        "agent": agent.name,
+                        "status": "error",
+                        "note": f"{agent.name} 查询超时，请稍后重试",
+                    })
+                except Exception as e:
+                    logger.error(
+                        "agent_error", agent=agent.name,
+                        error=str(e), user_message=user_message[:80],
+                    )
+                    datas.append({
+                        "agent": agent.name,
+                        "status": "error",
+                        "note": f"{agent.name} 查询失败，请稍后重试",
+                    })
+
         return datas
 
     # ---------- 意图 → 干活（handle/handle_stream 共用）----------

@@ -18,8 +18,8 @@ class KBAgent(BaseAgent):
                                message="检索内容为空")
 
         try:
-            from backend.RAG import hybrid_retrieve
-            results = hybrid_retrieve.hybrid_search(query, top_k=5)
+            from backend.RAG.hybrid_retrieve import hybrid_retrieve_with_source
+            results = hybrid_retrieve_with_source(query, top_k=5)
         except Exception:
             return AgentResult(agent=self.name, status="error",
                                message="知识库未就绪，请先上传文档")
@@ -33,7 +33,6 @@ class KBAgent(BaseAgent):
         snippets = [
             {
                 "source": r.get("source", "未知文档"),
-                "score": round(r.get("score", 0), 3),
                 "content": r.get("content", "")[:500],
             }
             for r in results

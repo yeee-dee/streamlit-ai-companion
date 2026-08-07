@@ -3,12 +3,15 @@
 """
 
 import json
+import logging
 import traceback
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from backend.agent_core.orchestrator import get_default_orchestrator
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["chat"])
 
@@ -36,8 +39,14 @@ def chat(req: ChatRequest):
             extra=req.extra,
         )
         return {"reply": reply}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        logger.error(
+            "chat_error",
+            session_id=req.session_id,
+            message=req.message[:200],
+            traceback=traceback.format_exc(),
+        )
+        raise HTTPException(status_code=500, detail="服务器内部错误，请稍后重试")
 
 
 @router.post("/chat/stream")
@@ -56,8 +65,14 @@ def chat_stream(req: ChatRequest):
                 extra=req.extra,
             ):
                 yield f"data: {json.dumps({'token': token}, ensure_ascii=False)}\n\n"
-        except Exception as e:
-            yield f"data: {json.dumps({'error': str(e)}, ensure_ascii=False)}\n\n"
+        except Exception:
+            logger.error(
+                "chat_stream_error",
+                session_id=req.session_id,
+                message=req.message[:200],
+                traceback=traceback.format_exc(),
+            )
+            yield f"data: {json.dumps({'error': '服务器内部错误，请稍后重试'}, ensure_ascii=False)}\n\n"
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(
