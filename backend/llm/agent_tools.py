@@ -46,6 +46,14 @@ def _tool_calculator(expression: str) -> str:
         "ceil": math.ceil, "floor": math.floor,
         "factorial": math.factorial, "gcd": math.gcd,
     }
+    # 安全检查：限制输入长度，防止大数幂运算 DoS（如 9**9**9**9）
+    if len(expression) > 200:
+        return json.dumps({"expression": expression[:50] + "…",
+                           "error": "表达式过长（>200 字符），请简化后重试"}, ensure_ascii=False)
+    # 仅允许安全字符（数字、运算符、小数点、空格、括号、math 函数名）
+    if not re.match(r'^[\d+\-*/%().,eEpi\s_a-z]+$', expression, re.IGNORECASE):
+        return json.dumps({"expression": expression,
+                           "error": "表达式包含不允许的字符"}, ensure_ascii=False)
     try:
         result = eval(expression, {"__builtins__": {}}, allowed_names)
         return json.dumps({"expression": expression, "result": result}, ensure_ascii=False)

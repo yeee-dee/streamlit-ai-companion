@@ -1,4 +1,9 @@
-"""阶段一：多 Agent 框架骨架测试（不依赖真实 LLM/API）"""
+"""阶段一：多 Agent 框架骨架测试（不依赖真实 LLM/API）
+
+注意：当前未接入真实业务 API（订单/物流/售后/优惠券/FAQ 数据源为空），
+因此涉及数据查询的测试均验证返回 not_found（没有查询结果）。
+记录类 Agent（投诉/转人工）仍可正常生成记录。
+"""
 
 from backend.agent_core.base import AgentRequest, AgentResult
 from backend.agent_core.registry import AgentRegistry
@@ -31,28 +36,20 @@ class FakeGateway:
             yield t
 
 
-# ========== OrderAgent ==========
-def test_order_agent_ok():
+# ========== OrderAgent（无真实数据源，查询均返回 not_found）==========
+def test_order_agent_not_found():
+    """未接真实 API，任何订单号都返回没有查询结果"""
     agent = OrderAgent()
     req = AgentRequest(user_message="帮我查一下订单 DD20260801001 到哪了")
     result = agent.run(req)
     assert result.agent == "order"
-    assert result.status == "ok"
-    assert result.data["order_no"] == "DD20260801001"
-    assert result.data["status"] == "已发货"
+    assert result.status == "not_found"
+    assert "没有" in result.message or "未查询到" in result.message
 
 
-def test_order_agent_via_extra():
+def test_order_agent_via_extra_not_found():
     agent = OrderAgent()
     req = AgentRequest(user_message="查下我的订单", extra={"order_no": "DD20260801002"})
-    result = agent.run(req)
-    assert result.status == "ok"
-    assert result.data["status"] == "待发货"
-
-
-def test_order_agent_not_found():
-    agent = OrderAgent()
-    req = AgentRequest(user_message="查一下 DD999999999")
     result = agent.run(req)
     assert result.status == "not_found"
 
@@ -62,6 +59,14 @@ def test_order_agent_no_order_no():
     req = AgentRequest(user_message="你好呀")
     result = agent.run(req)
     assert result.status == "error"
+
+
+def test_order_logistics_not_found():
+    agent = OrderAgent()
+    req = AgentRequest(user_message="查物流 DD20260801001", extra={"action": "logistics"})
+    result = agent.run(req)
+    # 未查到订单 → not_found
+    assert result.status == "not_found"
 
 
 # ========== Registry ==========
@@ -109,13 +114,13 @@ def test_beautify_stream():
 
 # ========== Orchestrator ==========
 def test_orchestrator_handle_routes_order():
-    gw = FakeGateway(content="订单正在派送中哦～")
+    gw = FakeGateway(content="抱歉，暂时没查到该订单的信息哦～")
     reg = AgentRegistry()
     reg.register(OrderAgent())
     orch = Orchestrator(registry=reg, beautifier=Beautifier(gateway=gw))
     reply = orch.handle("帮我查一下订单 DD20260801001")
-    assert reply == "订单正在派送中哦～"
-    # 断言订单 Agent 结果被传给 beautifier（system 里含订单号）
+    assert reply == "抱歉，暂时没查到该订单的信息哦～"
+    # 订单 Agent 返回的 not_found note 应传给 beautifier
     system = gw.calls[0][0]["content"]
     assert "DD20260801001" in system
 
@@ -130,24 +135,15 @@ def test_orchestrator_stream():
 
 
 def test_orchestrator_chitchat_no_agent():
-    # 闲聊无干活 Agent：仍走 beautifier，只是不带 agent_results
+    # 闲聊无干活 Agent：仍走 beautifier，只是本回合不带 agent_results
     gw = FakeGateway(content="哈哈，当然可以聊呀～")
     orch = Orchestrator(beautifier=Beautifier(gateway=gw))
-    reply = orch.handle("随便聊聊")
+    # 用独立 session_id，避免共享状态把历史订单数据带进来
+    reply = orch.handle("随便聊聊", session_id="test_chitchat_no_agent")
     assert reply == "哈哈，当然可以聊呀～"
     system = gw.calls[0][0]["content"]
-    assert "DD" not in system  # 闲聊不注入订单参数
-
-
-def test_orchestrator_passes_error_message():
-    # 找不到订单时，order_agent.message 应作为 note 传给 beautifier
-    gw = FakeGateway(content="抱歉，没找到这个订单哦")
-    reg = AgentRegistry()
-    reg.register(OrderAgent())
-    orch = Orchestrator(registry=reg, beautifier=Beautifier(gateway=gw))
-    orch.handle("查一下 DD999999999")
-    system = gw.calls[0][0]["content"]
-    assert "note" in system.lower() or "DD999999999" in system
+    # 闲聊：本回合无干活 Agent 结果，不应注入"系统内其他模块查询到的结果"标志块
+    assert "系统内其他模块为你查询到的真实结果" not in system
 
 
 def test_beautify_truncates_long_results():
@@ -156,8 +152,9 @@ def test_beautify_truncates_long_results():
     huge = [{"data": "x" * 3000}]
     b.beautify("hi", huge)
     system = gw.calls[0][0]["content"]
-    # 应被截断（不会完整包含 3000 个 x）
-    assert len(system) < 5000
+    # 过长的 agent_results 应被截断（出现截断标记，而非完整包含 3000 个 x）
+    assert "…(结果过长已截断)" in system
+    assert "x" * 3000 not in system
 
 
 def test_beautify_truncates_history():
@@ -170,12 +167,11 @@ def test_beautify_truncates_history():
 
 
 # ========== AfterSalesAgent ==========
-def test_after_sales_query_ok():
+def test_after_sales_query_not_found():
     agent = AfterSalesAgent()
     req = AgentRequest(user_message="查工单 TK20260801001")
     result = agent.run(req)
-    assert result.status == "ok"
-    assert result.data["ticket_no"] == "TK20260801001"
+    assert result.status == "not_found"
 
 
 def test_after_sales_create():
@@ -185,13 +181,6 @@ def test_after_sales_create():
     assert result.status == "ok"
     assert result.data["type"] == "退货"
     assert "TK" in result.data["ticket_no"]
-
-
-def test_after_sales_not_found():
-    agent = AfterSalesAgent()
-    req = AgentRequest(user_message="查工单 TK999999999")
-    result = agent.run(req)
-    assert result.status == "not_found"
 
 
 # ========== KBAgent ==========
@@ -225,12 +214,12 @@ def test_classify_human():
 
 # ========== Orchestrator 多 Agent 集成 ==========
 def test_orchestrator_routes_after_sales():
-    gw = FakeGateway(content="工单正在处理中～")
+    gw = FakeGateway(content="抱歉，暂时没查到该工单的信息哦～")
     reg = AgentRegistry()
     reg.register(AfterSalesAgent())
     orch = Orchestrator(registry=reg, beautifier=Beautifier(gateway=gw))
     reply = orch.handle("查一下工单 TK20260801001")
-    assert reply == "工单正在处理中～"
+    assert reply == "抱歉，暂时没查到该工单的信息哦～"
     system = gw.calls[0][0]["content"]
     assert "TK20260801001" in system
 
@@ -244,50 +233,17 @@ def test_orchestrator_routes_human():
     assert reply == "正在为您转接人工坐席，请稍候"
 
 
-# ========== 新 Agent 测试 ==========
-def test_order_logistics():
-    agent = OrderAgent()
-    req = AgentRequest(user_message="查物流 DD20260801001", extra={"action": "logistics"})
-    result = agent.run(req)
-    assert result.status == "ok"
-    assert "traces" in result.data
-
-
-def test_order_urge():
-    agent = OrderAgent()
-    req = AgentRequest(user_message="催单 DD20260801002", extra={"action": "urge"})
-    result = agent.run(req)
-    assert result.status == "ok"
-    assert result.data["urge"] is True
-
-
-def test_order_cancel():
-    agent = OrderAgent()
-    req = AgentRequest(user_message="取消 DD20260801002", extra={"action": "cancel"})
-    result = agent.run(req)
-    assert result.status == "ok"
-    assert result.data["cancelled"] is True
-
-
-def test_coupon_agent():
+# ========== 无数据 Agent 测试 ==========
+def test_coupon_agent_not_found():
     agent = CouponAgent()
     req = AgentRequest(user_message="我有多少优惠券")
     result = agent.run(req)
-    assert result.status == "ok"
-    assert "coupons" in result.data
+    assert result.status == "not_found"
 
 
-def test_faq_agent():
+def test_faq_agent_not_found():
     agent = FAQAgent()
     req = AgentRequest(user_message="怎么退货")
-    result = agent.run(req)
-    assert result.status == "ok"
-    assert "退换货政策" in result.data.get("question", "")
-
-
-def test_faq_not_found():
-    agent = FAQAgent()
-    req = AgentRequest(user_message="火星天气怎么样")
     result = agent.run(req)
     assert result.status == "not_found"
 

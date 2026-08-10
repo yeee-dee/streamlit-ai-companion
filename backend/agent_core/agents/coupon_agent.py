@@ -1,17 +1,15 @@
-"""优惠券 Agent（干活型）：查账户优惠券/促销活动，返回结构化参数。"""
+"""优惠券 Agent（干活型）：查账户优惠券/促销活动，返回结构化参数。
+
+注意：当前未接入真实优惠券/营销系统（无外部 API/数据库），
+数据源为空，查询均返回"没有查询结果"提示。
+后续接入真实 API 时，填充 _MOCK_COUPONS / _MOCK_PROMOS 或替换查询逻辑即可。
+"""
 
 from backend.agent_core.base import AgentRequest, AgentResult, BaseAgent
 
-_MOCK_COUPONS = [
-    {"id": "C001", "name": "新人满减券", "amount": "满100减20", "expire": "2026-08-31", "status": "可用"},
-    {"id": "C002", "name": "会员专享券", "amount": "8折", "expire": "2026-09-15", "status": "可用"},
-    {"id": "C003", "name": "限时秒杀券", "amount": "满50减10", "expire": "2026-07-30", "status": "已过期"},
-]
-
-_MOCK_PROMOS = [
-    {"name": "818大促", "detail": "全场满300减50，部分商品5折起", "period": "2026-08-10 ~ 2026-08-20"},
-    {"name": "会员日", "detail": "每月15日会员专享9折", "period": "每月15日"},
-]
+# 数据源为空（未接入真实系统）。后续接入 API 后在此填充数据。
+_MOCK_COUPONS = []
+_MOCK_PROMOS = []
 
 
 class CouponAgent(BaseAgent):
@@ -22,9 +20,27 @@ class CouponAgent(BaseAgent):
     def run(self, request: AgentRequest) -> AgentResult:
         action = (request.extra or {}).get("action", "list")
         if action == "promo":
-            return AgentResult(agent=self.name, status="ok", data={"promotions": _MOCK_PROMOS})
+            return self._promos()
+        return self._coupons()
+
+    def _coupons(self) -> AgentResult:
+        if not _MOCK_COUPONS:
+            return AgentResult(
+                agent=self.name, status="not_found",
+                data={"note": "暂无优惠券记录"},
+                message="未查询到优惠券记录，暂无查询结果",
+            )
         available = [c for c in _MOCK_COUPONS if c["status"] == "可用"]
         return AgentResult(agent=self.name, status="ok", data={
             "coupons": _MOCK_COUPONS,
             "available_count": len(available),
         })
+
+    def _promos(self) -> AgentResult:
+        if not _MOCK_PROMOS:
+            return AgentResult(
+                agent=self.name, status="not_found",
+                data={"note": "暂无进行中的促销活动"},
+                message="未查询到促销活动，暂无查询结果",
+            )
+        return AgentResult(agent=self.name, status="ok", data={"promotions": _MOCK_PROMOS})

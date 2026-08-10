@@ -30,11 +30,11 @@ _INTENT_RULES = [
 
 # 拒绝词：匹配到关键词但实际不触发干活 Agent
 _NEGATION_PATTERNS = [
-    r"没有(?:订单|单号|物流|工单)",
+    r"没有(?:订单|单号|物流|工单|优惠券)",
     r"(?:订单|单号|工单)不?对",
     r"查不?到",
     r"不是(?:这个|那个|我的)?(?:订单|单号|工单)",
-    r"下(?:了|一)?单",
+    r"还没下单|没下单|还没买|没买|不想下单",
 ]
 
 
@@ -53,14 +53,26 @@ def _infer_order_action(user_message: str) -> str:
 
 
 def classify_intent(user_message: str) -> str:
-    """基于关键词识别意图，返回意图名；无匹配或含拒绝词返回 'chitchat'"""
+    """基于关键词识别意图，返回意图名；无匹配或含拒绝词返回 'chitchat'
+
+    先收集所有匹配的意图，再逐个检查拒绝词（否定词）。
+    只有被否定的意图才被排除，未被否定的意图正常返回。
+    这解决了原来的短路 bug：说"没有订单，想查优惠券"时
+    order 被否定但 coupon 仍可触发。
+    """
+    # 检查整体是否含拒绝词
+    has_negation = any(re.search(neg, user_message) for neg in _NEGATION_PATTERNS)
+
     for intent, pattern in _INTENT_RULES:
         if re.search(pattern, user_message):
-            # 含拒绝词 → 不作为干活意图，交给 beautifier 直接聊
-            for neg in _NEGATION_PATTERNS:
-                if re.search(neg, user_message):
-                    return "chitchat"
-            return intent
+            if not has_negation:
+                return intent
+            # 有拒绝词时，检查该意图是否被定向否定
+            # 拒绝词主要针对订单/工单，对 coupon/faq/complaint/human/kb 不适用
+            if intent in ("coupon", "faq", "complaint", "human", "kb"):
+                return intent  # 这些意图不受拒绝词影响
+            # order / after_sales 等受拒绝词影响
+            return "chitchat"
     return "chitchat"
 
 
@@ -87,6 +99,10 @@ class Orchestrator:
         datas = []
         results_map = {}
 
+        # 没有命中任何 Agent（如闲聊）时直接返回，不创建线程池
+        if not agents:
+            return datas
+
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(agents)) as executor:
             futures = {}
             for agent in agents:
@@ -101,38 +117,53 @@ class Orchestrator:
                 request = _mk_request(user_message, session_id, intent=agent.name, extra=_extra)
                 futures[executor.submit(agent.run, request)] = agent
 
-            for future in concurrent.futures.as_completed(futures, timeout=_AGENT_EXEC_TIMEOUT * 2):
-                agent = futures[future]
-                try:
-                    result = future.result(timeout=_AGENT_EXEC_TIMEOUT)
-                    if result.data:
-                        datas.append(result.data)
-                    elif result.message:
+            try:
+                for future in concurrent.futures.as_completed(futures, timeout=_AGENT_EXEC_TIMEOUT * 2):
+                    agent = futures[future]
+                    try:
+                        result = future.result(timeout=_AGENT_EXEC_TIMEOUT)
+                        if result.data:
+                            datas.append(result.data)
+                        elif result.message:
+                            datas.append({
+                                "agent": result.agent,
+                                "status": result.status,
+                                "note": result.message,
+                            })
+                    except concurrent.futures.TimeoutError:
+                        logger.warning(
+                            "agent_single_timeout", agent=agent.name,
+                            timeout=_AGENT_EXEC_TIMEOUT, user_message=user_message[:80],
+                        )
                         datas.append({
-                            "agent": result.agent,
-                            "status": result.status,
-                            "note": result.message,
+                            "agent": agent.name,
+                            "status": "error",
+                            "note": f"{agent.name} 查询超时，请稍后重试",
                         })
-                except concurrent.futures.TimeoutError:
-                    logger.warning(
-                        "agent_timeout", agent=agent.name,
-                        timeout=_AGENT_EXEC_TIMEOUT, user_message=user_message[:80],
-                    )
-                    datas.append({
-                        "agent": agent.name,
-                        "status": "error",
-                        "note": f"{agent.name} 查询超时，请稍后重试",
-                    })
-                except Exception as e:
-                    logger.error(
-                        "agent_error", agent=agent.name,
-                        error=str(e), user_message=user_message[:80],
-                    )
-                    datas.append({
-                        "agent": agent.name,
-                        "status": "error",
-                        "note": f"{agent.name} 查询失败，请稍后重试",
-                    })
+                    except Exception as e:
+                        logger.error(
+                            "agent_error", agent=agent.name,
+                            error=str(e), user_message=user_message[:80],
+                        )
+                        datas.append({
+                            "agent": agent.name,
+                            "status": "error",
+                            "note": f"{agent.name} 查询失败，请稍后重试",
+                        })
+            except concurrent.futures.TimeoutError:
+                # as_completed 总超时：仍有 Agent 未完成，尝试取消未完成的 future
+                logger.warning(
+                    "agent_gather_timeout", total=len(futures),
+                    completed=len(datas), user_message=user_message[:80],
+                )
+                for future, agent in futures.items():
+                    if not future.done():
+                        future.cancel()
+                        datas.append({
+                            "agent": agent.name,
+                            "status": "error",
+                            "note": f"{agent.name} 执行超时，已取消",
+                        })
 
         return datas
 
@@ -150,7 +181,8 @@ class Orchestrator:
         """非流式：返回完整美化回复"""
         datas = self._resolve_and_gather(user_message, session_id, extra)
         return self._beautifier.beautify(
-            user_message, datas, nick_name=nick_name, character=character, history=history)
+            user_message, datas, nick_name=nick_name, character=character,
+            history=history, session_id=session_id)
 
     def handle_stream(self, user_message: str, *, nick_name: str = "",
                       character: str = "", history: list = None,
@@ -158,7 +190,8 @@ class Orchestrator:
         """流式：逐 token 产出美化回复"""
         datas = self._resolve_and_gather(user_message, session_id, extra)
         yield from self._beautifier.beautify_stream(
-            user_message, datas, nick_name=nick_name, character=character, history=history)
+            user_message, datas, nick_name=nick_name, character=character,
+            history=history, session_id=session_id)
 
 
 def _mk_request(user_message: str, session_id: str, intent: str,

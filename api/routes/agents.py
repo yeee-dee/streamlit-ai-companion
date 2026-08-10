@@ -10,6 +10,10 @@
   POST /api/agents/complaint  投诉建议
 """
 
+import functools
+import logging
+import traceback
+
 from fastapi import APIRouter
 from pydantic import BaseModel
 
@@ -22,7 +26,26 @@ from backend.agent_core.agents.coupon_agent import CouponAgent
 from backend.agent_core.agents.faq_agent import FAQAgent
 from backend.agent_core.agents.complaint_agent import ComplaintAgent
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/agents", tags=["agents"])
+
+
+def _safe_agent(agent_name: str):
+    """装饰器：捕获 Agent 未预期的异常，返回结构化错误 + 日志"""
+    def decorator(fn):
+        @functools.wraps(fn)
+        def wrapper(*args, **kwargs):
+            try:
+                return fn(*args, **kwargs)
+            except Exception:
+                logger.error(f"Agent [{agent_name}] 未预期异常:\n{traceback.format_exc()}")
+                return {
+                    "agent": agent_name, "status": "error",
+                    "data": None,
+                    "message": "服务内部错误，请稍后重试",
+                }
+        return wrapper
+    return decorator
 
 
 class OrderQuery(BaseModel):
@@ -62,6 +85,7 @@ class ComplaintQuery(BaseModel):
 
 
 @router.post("/order")
+@_safe_agent("order")
 def query_order(req: OrderQuery):
     agent = OrderAgent()
     request = AgentRequest(user_message=req.message, extra={
@@ -73,6 +97,7 @@ def query_order(req: OrderQuery):
 
 
 @router.post("/ticket")
+@_safe_agent("after_sales")
 def ticket(req: TicketQuery):
     agent = AfterSalesAgent()
     request = AgentRequest(user_message=req.message, extra={"action": req.action, "ticket_no": req.ticket_no})
@@ -81,6 +106,7 @@ def ticket(req: TicketQuery):
 
 
 @router.post("/kb")
+@_safe_agent("kb")
 def search_kb(req: KBQuery):
     agent = KBAgent()
     request = AgentRequest(user_message=req.query)
@@ -89,6 +115,7 @@ def search_kb(req: KBQuery):
 
 
 @router.post("/human")
+@_safe_agent("human")
 def escalate(req: HumanQuery):
     agent = HumanAgent()
     request = AgentRequest(user_message=req.message, extra={"reason": req.reason or req.message})
@@ -97,6 +124,7 @@ def escalate(req: HumanQuery):
 
 
 @router.post("/coupon")
+@_safe_agent("coupon")
 def query_coupon(req: CouponQuery):
     agent = CouponAgent()
     request = AgentRequest(user_message=req.message, extra={"action": req.action})
@@ -105,6 +133,7 @@ def query_coupon(req: CouponQuery):
 
 
 @router.post("/faq")
+@_safe_agent("faq")
 def faq(req: FAQQuery):
     agent = FAQAgent()
     request = AgentRequest(user_message=req.message)
@@ -113,6 +142,7 @@ def faq(req: FAQQuery):
 
 
 @router.post("/complaint")
+@_safe_agent("complaint")
 def complaint(req: ComplaintQuery):
     agent = ComplaintAgent()
     request = AgentRequest(user_message=req.message, extra={"type": req.type})

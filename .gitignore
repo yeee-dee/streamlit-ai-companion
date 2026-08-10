@@ -9,6 +9,7 @@ data/uploads/
 *.db
 *.db-wal
 *.db-shm
+*.db-journal
 *.sqlite
 *.sqlite3
 
@@ -17,6 +18,9 @@ __pycache__/
 *.pyc
 *.pyo
 *.pyd
+*.egg-info/
+dist/
+build/
 
 # 测试与类型检查缓存
 .pytest_cache/
@@ -60,5 +64,13 @@ env/
 # 前端 Web 构建产物
 frontend/web/node_modules/
 frontend/web/dist/
+frontend/web/build/
 
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb
 
+# 压缩包
+*.tar.gz
+*.zip
+*.rar

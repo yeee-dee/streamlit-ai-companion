@@ -21,17 +21,19 @@ def test_list_sessions():
 
 
 def test_order_agent_api():
+    # 未接真实 API，订单查询返回没有查询结果
     resp = client.post("/api/agents/order", json={"order_no": "DD20260801001"})
     assert resp.status_code == 200
     data = resp.json()
-    assert data["status"] == "ok"
+    assert data["status"] == "not_found"
 
 
 def test_ticket_agent_api():
+    # 未接真实 API，工单查询返回没有查询结果
     resp = client.post("/api/agents/ticket", json={"ticket_no": "TK20260801001"})
     assert resp.status_code == 200
     data = resp.json()
-    assert data["status"] == "ok"
+    assert data["status"] == "not_found"
 
 
 def test_human_agent_api():

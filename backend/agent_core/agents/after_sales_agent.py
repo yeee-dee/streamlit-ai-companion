@@ -1,31 +1,19 @@
 """售后 Agent（干活型）：建工单 / 查工单状态，返回结构化参数。
 
-当前为模拟数据源（内存字典），后续可替换为对接真实工单系统。
+注意：当前未接入真实工单系统（无外部 API/数据库），
+数据源为空，查询工单均返回"没有查询结果"提示。
+后续接入真实 API 时，替换 _MOCK_TICKETS 的填充逻辑即可。
 """
+
+import re
+from datetime import datetime
 
 from backend.agent_core.base import AgentRequest, AgentResult, BaseAgent
 
-# 模拟工单库
-_MOCK_TICKETS = {
-    "TK20260801001": {
-        "ticket_no": "TK20260801001",
-        "type": "退货",
-        "status": "处理中",
-        "created_at": "2026-08-05",
-        "handler": "客服小王",
-        "detail": "智能保温杯 退货申请，已安排上门取件",
-    },
-    "TK20260801002": {
-        "ticket_no": "TK20260801002",
-        "type": "换货",
-        "status": "已完成",
-        "created_at": "2026-07-28",
-        "handler": "客服小李",
-        "detail": "降噪耳机 换货完成，新机已签收",
-    },
-}
+# 数据源为空（未接入真实系统）。后续接入 API 后在此填充工单数据。
+_MOCK_TICKETS = {}
 
-_NEXT_TICKET_ID = 10003  # 自增模拟
+_NEXT_TICKET_ID = 10003  # 自增模拟（仅用于本地生成工单号，无持久化）
 
 
 class AfterSalesAgent(BaseAgent):
@@ -51,12 +39,11 @@ class AfterSalesAgent(BaseAgent):
             return AgentResult(
                 agent=self.name, status="not_found",
                 data={"ticket_no": ticket_no},
-                message=f"未找到工单 {ticket_no}。",
+                message=f"未查询到工单 {ticket_no} 的查询结果，请确认工单号是否正确。",
             )
         return AgentResult(agent=self.name, status="ok", data=info)
 
     def _create_ticket(self, request: AgentRequest) -> AgentResult:
-        import re
         global _NEXT_TICKET_ID
         ticket_no = f"TK{_NEXT_TICKET_ID:08d}"
         _NEXT_TICKET_ID += 1
@@ -65,11 +52,13 @@ class AfterSalesAgent(BaseAgent):
         t_type = "退货" if re.search(r"退[货款]", msg) else \
                  "换货" if re.search(r"换货", msg) else \
                  "维修" if re.search(r"维修|坏了|故障", msg) else "其他"
+        # created_at 用真实当前时间，避免写死假日期
+        now = datetime.now().strftime("%Y-%m-%d")
         info = {
             "ticket_no": ticket_no,
             "type": t_type,
             "status": "已创建",
-            "created_at": "2026-08-07",
+            "created_at": now,
             "handler": "待分配",
             "detail": f"客户反馈：{msg[:60]}",
         }
@@ -82,6 +71,5 @@ class AfterSalesAgent(BaseAgent):
         ticket_no = (request.extra or {}).get("ticket_no")
         if ticket_no:
             return str(ticket_no).strip()
-        import re
         m = re.search(r"TK\d{6,}", request.user_message)
         return m.group(0) if m else None

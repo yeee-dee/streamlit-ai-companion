@@ -18,7 +18,8 @@ from backend.session_manager import (
     create_new_conversation,
     auto_save_current_session,
 )
-from backend.llm import chat_completion, build_system_prompt
+from backend.llm import build_system_prompt
+from backend.agent.factory import get_default_agent_engine
 
 
 st.set_page_config(
@@ -403,15 +404,21 @@ if prompt:
                 response_placeholder = st.empty()
 
                 with st.status("🤔 正在思考...", expanded=False) as status:
-                    response = chat_completion(
-                        messages, model=st.session_state.selected_model
+                    # 使用带工具能力的 Agent 引擎（含 get_current_time/calculator 等），
+                    # 不再用无工具的 chat_completion，避免模型瞎编时间/数值
+                    engine = get_default_agent_engine()
+                    session_id = st.session_state.current_session or "streamlit"
+                    response = engine.stream(
+                        messages,
+                        session_id=session_id,
+                        model=st.session_state.selected_model,
                     )
-                    for chunk in response:
+                    for token in response:
                         if st.session_state.stop_generation:
                             status.update(label="已停止", state="error", expanded=False)
                             break
-                        if chunk.choices[0].delta.content is not None:
-                            full_response += chunk.choices[0].delta.content
+                        if token:
+                            full_response += token
                             response_placeholder.markdown(full_response)
 
             st.session_state.message_history.append(

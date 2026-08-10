@@ -1,7 +1,10 @@
 """转人工 Agent（干活型）：生成转人工工单记录。
 
-当其他 Agent 无法解决问题时，由 orchestrator 路由到此 Agent 生成转接记录。
+注意：当前未接入真实转人工/坐席系统，记录仅保存在内存（进程内），
+不持久化。created_at 使用真实当前时间，避免编造日期。
 """
+
+from datetime import datetime
 
 from backend.agent_core.base import AgentRequest, AgentResult, BaseAgent
 
@@ -23,7 +26,7 @@ class HumanAgent(BaseAgent):
             "transfer_no": transfer_no,
             "reason": reason,
             "status": "待处理",
-            "created_at": "2026-08-07",
+            "created_at": datetime.now().strftime("%Y-%m-%d"),
             "handler": "待分配坐席",
         }
         return AgentResult(agent=self.name, status="ok", data=data,

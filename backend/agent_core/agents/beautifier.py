@@ -1,14 +1,21 @@
-"""回答美化 Agent（当前项目的封装 = 发言人）。
+"""回答美化 Agent（当前项目的封装 = 发言人 / 高情商助手）。
 
 核心职责：接收其他 Agent 返回的结构化参数（AgentResult.data），用当前项目的高情商人设
 与口语化风格，把这些参数组织成给用户的自然回复。绝不暴露"是别的 Agent 查的"机制。
 
-复用现有：build_system_prompt（高情商人设）、LLM 网关（流式/非流式）。
+**已替换为现有高情商助手（AgentEngine，带工具）**：
+- 内部使用 AgentEngine 执行回复，因此自带 get_current_time / calculator / get_weather 等工具。
+- 用户问"现在几点/今天几号"等实时信息时，会触发工具拿到真实结果，而不是靠模型幻觉编造。
+- 保留 Beautifier 原有方法签名（beautify / beautify_stream），上层 Orchestrator 调用处无需改动。
 """
 
 import json
 
+from backend.agent.engine import AgentEngine
+from backend.agent.registry import AgentStateRegistry
+from backend.agent.tool_spec import ToolRegistry
 from backend.llm import build_system_prompt, get_gateway
+from backend.llm.agent_tools import register_all_tools
 
 _MAGIC = ("\n\n【你是智能客服，以下是系统内其他模块为你查询到的真实结果。"
           "请以客服身份，先共情安抚用户，再用口语化风格把结果组织成自然回复。"
@@ -20,12 +27,27 @@ _MAGIC = ("\n\n【你是智能客服，以下是系统内其他模块为你查�
 _MAX_RESULTS_CHARS = 2000
 
 
-class Beautifier:
-    """当前项目封装：接收 agent_results 美化回复（支持流式/非流式）。"""
+def _build_tool_engine(gateway, model=None) -> AgentEngine:
+    """用指定 gateway（含 fake，便于测试）构建一个带全部工具的 AgentEngine。"""
+    registry = ToolRegistry()
+    register_all_tools(registry)
+    return AgentEngine(gateway=gateway, tools=registry,
+                       states=AgentStateRegistry(), user_perm=None)
 
-    def __init__(self, gateway=None, model=None):
-        # gateway 可注入（测试用 fake），默认用全局网关
-        self._gateway = gateway if gateway is not None else get_gateway()
+
+class Beautifier:
+    """当前项目封装：接收 agent_results 美化回复（基于带工具的高情商 AgentEngine）。"""
+
+    def __init__(self, gateway=None, engine=None, model=None):
+        # 优先级：显式传入 engine > 用 gateway 构造 > 默认全局高情商引擎
+        if engine is not None:
+            self._engine = engine
+        elif gateway is not None:
+            # 兼容测试：传入 fake gateway 时，用其构造一个带工具的引擎
+            self._engine = _build_tool_engine(gateway, model)
+        else:
+            from backend.agent.factory import get_default_agent_engine
+            self._engine = get_default_agent_engine()
         self._model = model
 
     def _build_messages(self, user_message, nick_name, character,
@@ -48,16 +70,19 @@ class Beautifier:
         return messages
 
     def beautify(self, user_message, agent_results, *,
-                 nick_name="", character="", history=None) -> str:
-        """非流式美化，返回完整回复"""
+                 nick_name="", character="", history=None,
+                 session_id="__temporary__") -> str:
+        """非流式美化，返回完整回复（底层高情商引擎支持工具调用）。"""
         messages = self._build_messages(user_message, nick_name, character,
                                         history, agent_results)
-        result = self._gateway.chat(messages, model=self._model)
-        return (result.content or "") if result else ""
+        return self._engine.chat(messages, session_id=session_id,
+                                 model=self._model)
 
     def beautify_stream(self, user_message, agent_results, *,
-                        nick_name="", character="", history=None):
-        """流式美化，逐 token 产出"""
+                        nick_name="", character="", history=None,
+                        session_id="__temporary__"):
+        """流式美化，逐 token 产出（底层高情商引擎支持工具调用）。"""
         messages = self._build_messages(user_message, nick_name, character,
                                         history, agent_results)
-        yield from self._gateway.stream_chat(messages, model=self._model)
+        yield from self._engine.stream(messages, session_id=session_id,
+                                       model=self._model)
